@@ -295,6 +295,27 @@
     if (u.isActive === undefined) u.isActive = true;
     if (!u.createdAt) u.createdAt = '2025-08-20';
   });
+  // Merge any seed account missing from a saved store (e.g. a store saved
+  // before the Affairs account existed — that browser has no Affairs user at
+  // all, so its login always 401s). Stored users and records are never
+  // touched: missing seed accounts are simply appended, so this also heals
+  // old browsers for any future seed account. Ids are re-based on collision
+  // so user-created accounts keep their ids.
+  (function mergeMissingSeedUsers() {
+    if (!Array.isArray(store.users)) store.users = [];
+    var have = {};
+    store.users.forEach(function (u) { if (u && u.email) have[String(u.email).toLowerCase()] = true; });
+    var added = false;
+    (buildSeed().users || []).forEach(function (su) {
+      if (!su || !su.email || have[String(su.email).toLowerCase()]) return;
+      var copy = JSON.parse(JSON.stringify(su));
+      if (store.users.some(function (u) { return u.id === copy.id; })) copy.id = nextId(store.users);
+      store.users.push(copy);
+      have[String(copy.email).toLowerCase()] = true;
+      added = true;
+    });
+    if (added) save();
+  })();
   function save() { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) { /* storage full — ignore */ } }
   function nextId(list) { return list.reduce((m, x) => Math.max(m, x.id), 0) + 1; }
   function find(list, id) { return list.find((x) => x.id === Number(id)); }

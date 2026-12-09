@@ -363,7 +363,12 @@
         '<button type="button" class="btn small secondary" data-email="' + esc(a.email) + '" data-pass="' + esc(a.password) + '">Log in</button></div>';
     }).join('');
     list.querySelectorAll('button').forEach(function (btn) {
-      btn.addEventListener('click', function () { doLogin(btn.dataset.email, btn.dataset.pass); });
+      btn.addEventListener('click', function () {
+        // Fill the form fields too, so the user can see what was attempted.
+        var em = $('#login-email'); if (em) em.value = btn.dataset.email;
+        var pw = $('#login-password'); if (pw) pw.value = btn.dataset.pass;
+        doLogin(btn.dataset.email, btn.dataset.pass);
+      });
     });
   }
   async function enterApp(user) {
