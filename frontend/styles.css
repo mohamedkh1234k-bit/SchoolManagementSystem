@@ -28,8 +28,6 @@ label { display: block; font-weight: 600; font-size: 13px; margin-bottom: 5px; c
 .demo-accounts h3 { font-size: 14px; margin-bottom: 10px; color: #334155; }
 .demo-accounts .acct { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; margin-bottom: 8px; font-size: 13.5px; }
 .demo-accounts .acct code { color: var(--muted); font-size: 12px; }
-.api-base { margin-top: 18px; font-size: 13px; color: var(--muted); }
-.api-base input { font-size: 13px; padding: 7px 10px; }
 
 /* ---------- layout ---------- */
 .app { display: flex; min-height: 100vh; }

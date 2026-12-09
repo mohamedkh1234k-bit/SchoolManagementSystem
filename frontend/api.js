@@ -1,11 +1,11 @@
 // ApiClient — talks to the real backend when it is reachable, otherwise falls
 // back to the built-in demo store (demo-data.js) so the whole app works offline.
-// Base URL is configurable: set it in the login screen "API base URL" field,
-// or override with ?api=<url> in the address bar.
+// The API base URL is a code constant (DEFAULT_API_BASE); override it with
+// ?api=<url> in the address bar if the API runs somewhere else.
 (function (global) {
   'use strict';
 
-  const DEFAULT_BASE = 'http://localhost:5000/api';
+  const DEFAULT_API_BASE = 'http://localhost:5000/api';
   const TOKEN_KEY = 'sms_token';
   const USER_KEY = 'sms_user';
   const BASE_KEY = 'sms_api_base';
@@ -18,7 +18,7 @@
 
   function ApiClient() {
     const params = new URLSearchParams(location.search);
-    this.baseUrl = params.get('api') || localStorage.getItem(BASE_KEY) || DEFAULT_BASE;
+    this.baseUrl = params.get('api') || localStorage.getItem(BASE_KEY) || DEFAULT_API_BASE;
     this.mode = 'live'; // 'live' | 'demo'
     this.liveChecked = false;
     this.token = localStorage.getItem(TOKEN_KEY) || null;
@@ -27,7 +27,7 @@
   }
 
   ApiClient.prototype.setBaseUrl = function (url) {
-    this.baseUrl = (url || DEFAULT_BASE).replace(/\/+$/, '');
+    this.baseUrl = (url || DEFAULT_API_BASE).replace(/\/+$/, '');
     localStorage.setItem(BASE_KEY, this.baseUrl);
     this.liveChecked = false;
     this.mode = 'live';

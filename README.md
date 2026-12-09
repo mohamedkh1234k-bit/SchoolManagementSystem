@@ -90,7 +90,7 @@ dotnet run --project src/School.API
 # -> API on http://localhost:5000, Swagger at /swagger
 ```
 
-Then open the frontend and set the API base URL to `http://localhost:5000/api`.
+Then open the frontend — it talks to the API at `http://localhost:5000/api` by default.
 
 ## Demo accounts
 
@@ -146,8 +146,9 @@ Base: `http://localhost:5000/api` — auth: `Authorization: Bearer <token>` from
 
 ## Running the real ASP.NET backend
 
-The frontend's API base URL is configurable: change it in the login screen's
-"API base URL" field (or open the page with `?api=http://localhost:5000/api`).
+The frontend's API base URL is a code constant (`DEFAULT_API_BASE` in
+`frontend/api.js`, default `http://localhost:5000/api`); override it by
+opening the page with `?api=http://localhost:5000/api`.
 Point it at the ASP.NET Core 10 API once it exists — same contract, same
 envelope, same endpoints — and the frontend works without any change. The
 planned backend layout is:

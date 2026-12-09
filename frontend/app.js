@@ -187,7 +187,6 @@
   function showLogin() {
     $('#login-screen').classList.remove('hidden');
     $('#app-screen').classList.add('hidden');
-    $('#api-base-input').value = api.baseUrl;
     var list = $('#demo-accounts-list');
     list.innerHTML = DemoStore.demoAccounts.map(function (a) {
       return '<div class="acct"><span><b>' + esc(a.role) + '</b><br><code>' + esc(a.email) + ' / ' + esc(a.password) + '</code></span>' +
@@ -211,7 +210,6 @@
     var btn = $('#login-btn');
     btn.disabled = true; btn.textContent = 'Logging in…';
     try {
-      api.setBaseUrl($('#api-base-input').value.trim() || api.baseUrl);
       var user = await api.login(email, password);
       enterApp(user);
       toast('Welcome, ' + user.fullName + '!', 'success');
