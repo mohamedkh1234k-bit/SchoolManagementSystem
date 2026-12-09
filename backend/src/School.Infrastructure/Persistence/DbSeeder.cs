@@ -186,13 +186,13 @@ public static class DbSeeder
         db.Assessments.AddRange(mathQuiz, englishQuiz);
         await db.SaveChangesAsync(ct);
         var class1AEnrollments = enrollments.Where(e => e.ClassId == class1A.Id).ToList();
-        var grades = new List<StudentGrade>();
+        var studentGrades = new List<StudentGrade>();
         for (var i = 0; i < class1AEnrollments.Count; i++)
         {
-            grades.Add(new StudentGrade { AssessmentId = mathQuiz.Id, StudentEnrollmentId = class1AEnrollments[i].Id, Score = 13 + (i * 2 % 8) });
-            grades.Add(new StudentGrade { AssessmentId = englishQuiz.Id, StudentEnrollmentId = class1AEnrollments[i].Id, Score = 14 + (i * 3 % 7) });
+            studentGrades.Add(new StudentGrade { AssessmentId = mathQuiz.Id, StudentEnrollmentId = class1AEnrollments[i].Id, Score = 13 + (i * 2 % 8) });
+            studentGrades.Add(new StudentGrade { AssessmentId = englishQuiz.Id, StudentEnrollmentId = class1AEnrollments[i].Id, Score = 14 + (i * 3 % 7) });
         }
-        db.Grades.AddRange(grades);
+        db.Grades.AddRange(studentGrades);
         await db.SaveChangesAsync(ct);
 
         db.TimetableEntries.AddRange(
