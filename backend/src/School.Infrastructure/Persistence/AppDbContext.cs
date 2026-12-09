@@ -27,6 +27,8 @@ public sealed class AppDbContext : DbContext
     public DbSet<TimetableEntry> TimetableEntries => Set<TimetableEntry>();
     public DbSet<Announcement> Announcements => Set<Announcement>();
     public DbSet<AppUser> Users => Set<AppUser>();
+    public DbSet<AffairsPermissions> AffairsPermissions => Set<AffairsPermissions>();
+    public DbSet<PasswordResetToken> PasswordResetTokens => Set<PasswordResetToken>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -211,6 +213,23 @@ public sealed class AppDbContext : DbContext
                 .HasForeignKey(u => u.LinkedTeacherId).OnDelete(DeleteBehavior.SetNull);
             b.HasOne(u => u.LinkedParent).WithMany()
                 .HasForeignKey(u => u.LinkedParentId).OnDelete(DeleteBehavior.SetNull);
+        });
+
+        // One permission row per Affairs user; defaults live on the entity.
+        modelBuilder.Entity<AffairsPermissions>(b =>
+        {
+            b.HasIndex(p => p.UserId).IsUnique();
+            b.HasOne(p => p.User).WithMany()
+                .HasForeignKey(p => p.UserId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        // Reset tokens are looked up by value and expire after 1 hour.
+        modelBuilder.Entity<PasswordResetToken>(b =>
+        {
+            b.HasIndex(t => t.Token).IsUnique();
+            b.Property(t => t.Token).IsRequired().HasMaxLength(200);
+            b.HasOne(t => t.User).WithMany()
+                .HasForeignKey(t => t.UserId).OnDelete(DeleteBehavior.Restrict);
         });
     }
 }

@@ -129,3 +129,14 @@ tr:hover td { background: #f8fafc; }
 .att-btns button.on-absent { background: var(--red-light); border-color: var(--red); color: #991b1b; }
 .att-btns button.on-late { background: var(--amber-light); border-color: var(--amber); color: #92400e; }
 .att-btns button.on-excused { background: var(--violet-light); border-color: var(--violet); color: #5b21b6; }
+
+/* ---------- user accounts / settings ---------- */
+.temp-pass { background: var(--amber-light); border: 1px solid #fcd34d; border-radius: 10px; padding: 12px 14px; margin: 12px 0; }
+.temp-pass code { font-size: 16px; font-weight: 700; word-break: break-all; }
+.perm-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 16px; margin: 10px 0 14px; }
+@media (max-width: 700px) { .perm-grid { grid-template-columns: 1fr; } }
+.perm-item { font-weight: 400; font-size: 14px; display: flex; gap: 8px; align-items: center; margin: 0; }
+.perm-item input { width: auto; }
+.perm-user { border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; margin-bottom: 14px; }
+.row-link { color: var(--primary); cursor: pointer; font-weight: 700; background: none; border: none; padding: 0; font-size: inherit; text-align: left; }
+.row-link:hover { text-decoration: underline; }

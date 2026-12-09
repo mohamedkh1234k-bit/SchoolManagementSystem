@@ -59,6 +59,18 @@ public sealed class LinkParentDto
     public bool CanReceiveNotifications { get; set; } = true;
 }
 
+public sealed class StudentParentResponse
+{
+    public int Id { get; set; }
+    public int StudentId { get; set; }
+    public string StudentName { get; set; } = string.Empty;
+    public int ParentId { get; set; }
+    public string ParentName { get; set; } = string.Empty;
+    public string RelationshipType { get; set; } = string.Empty;
+    public bool IsPrimaryContact { get; set; }
+    public bool CanReceiveNotifications { get; set; }
+}
+
 public sealed class TeacherCreateDto
 {
     public string FullName { get; set; } = string.Empty;

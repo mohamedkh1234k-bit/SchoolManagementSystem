@@ -12,6 +12,13 @@ public sealed class AttendanceController : ApiControllerBase
     private readonly IAttendanceService _service;
     public AttendanceController(IAttendanceService service) => _service = service;
 
+    /// <summary>GET /api/attendance — plain list, optional ?date= filter.
+    /// Role-scoped in the service (Admin/Affairs all; Teacher assigned classes;
+    /// Student own; Parent children).</summary>
+    [HttpGet]
+    public async Task<ActionResult<Result<List<AttendanceResponse>>>> GetAll([FromQuery] DateTime? date, CancellationToken ct)
+        => Respond(await _service.GetAllAsync(date, ct));
+
     [HttpGet("class/{classId:int}")]
     public async Task<ActionResult<Result<List<AttendanceResponse>>>> GetByClass(
         int classId, [FromQuery] DateTime date, CancellationToken ct)
@@ -63,6 +70,11 @@ public sealed class GradesController : ApiControllerBase
     private readonly IGradeService _service;
     public GradesController(IGradeService service) => _service = service;
 
+    /// <summary>GET /api/grades — plain list, role-scoped in the service.</summary>
+    [HttpGet]
+    public async Task<ActionResult<Result<List<GradeResponse>>>> GetAll(CancellationToken ct)
+        => Respond(await _service.GetAllAsync(ct));
+
     [HttpGet("assessment/{assessmentId:int}")]
     public async Task<ActionResult<Result<List<GradeResponse>>>> GetByAssessment(int assessmentId, CancellationToken ct)
         => Respond(await _service.GetByAssessmentAsync(assessmentId, ct));
@@ -72,12 +84,12 @@ public sealed class GradesController : ApiControllerBase
         => Respond(await _service.GetByStudentAsync(studentId, ct));
 
     [HttpPost]
-    [Authorize(Roles = "Admin,Teacher")]
+    [Authorize(Roles = "Admin,Teacher,Affairs")]
     public async Task<ActionResult<Result<GradeResponse>>> Record([FromBody] GradeCreateDto dto, CancellationToken ct)
         => Respond(await _service.RecordAsync(dto, ct));
 
     [HttpPut("{id:int}")]
-    [Authorize(Roles = "Admin,Teacher")]
+    [Authorize(Roles = "Admin,Teacher,Affairs")]
     public async Task<ActionResult<Result<GradeResponse>>> Update(int id, [FromBody] UpdateGradeDto dto, CancellationToken ct)
         => Respond(await _service.UpdateAsync(id, dto.Score, dto.Notes, ct));
 }
@@ -87,6 +99,11 @@ public sealed class TimetableController : ApiControllerBase
 {
     private readonly ITimetableService _service;
     public TimetableController(ITimetableService service) => _service = service;
+
+    /// <summary>GET /api/timetable — plain list, role-scoped in the service.</summary>
+    [HttpGet]
+    public async Task<ActionResult<Result<List<TimetableResponse>>>> GetAll(CancellationToken ct)
+        => Respond(await _service.GetAllAsync(ct));
 
     [HttpGet("class/{classId:int}")]
     public async Task<ActionResult<Result<List<TimetableResponse>>>> GetByClass(int classId, CancellationToken ct)

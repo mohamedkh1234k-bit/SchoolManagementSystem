@@ -57,8 +57,13 @@ public sealed class StudentService : IStudentService
     {
         if (page < 1) page = 1;
         if (pageSize < 1 || pageSize > 100) pageSize = 20;
+        // Role scoping: Admin/Affairs see all; Teacher sees students in assigned
+        // classes; Student sees self; Parent sees linked children.
+        var visibleIds = await Ownership.VisibleStudentIdsAsync(_uow, _currentUser, ct);
         var all = await _uow.Repository<Student>().GetAllAsync(ct);
-        var ordered = all.OrderBy(s => s.FullName).ToList();
+        var ordered = all
+            .Where(s => visibleIds is null || visibleIds.Contains(s.Id))
+            .OrderBy(s => s.FullName).ToList();
         var pageItems = ordered.Skip((page - 1) * pageSize).Take(pageSize).ToList();
         var responses = new List<StudentResponse>();
         foreach (var s in pageItems) responses.Add(await ToResponseAsync(_uow, s, ct));
@@ -68,9 +73,11 @@ public sealed class StudentService : IStudentService
 
     public async Task<Result<List<StudentResponse>>> GetAllAsync(CancellationToken ct = default)
     {
+        var visibleIds = await Ownership.VisibleStudentIdsAsync(_uow, _currentUser, ct);
         var all = await _uow.Repository<Student>().GetAllAsync(ct);
         var result = new List<StudentResponse>();
-        foreach (var s in all.OrderBy(s => s.FullName)) result.Add(await ToResponseAsync(_uow, s, ct));
+        foreach (var s in all.Where(s => visibleIds is null || visibleIds.Contains(s.Id)).OrderBy(s => s.FullName))
+            result.Add(await ToResponseAsync(_uow, s, ct));
         return Result<List<StudentResponse>>.Success(result);
     }
 
@@ -103,6 +110,11 @@ public sealed class StudentService : IStudentService
 
     public async Task<Result<StudentResponse>> UpdateAsync(int id, StudentUpdateDto dto, CancellationToken ct = default)
     {
+        // Affairs may only edit student records when an Admin granted CanEditStudents.
+        var gate = await Ownership.RequireAffairsPermissionAsync(
+            _uow, _currentUser, p => p.CanEditStudents,
+            "Student Affairs is not permitted to edit student records.", ct);
+        if (!gate.IsSuccess) return Result<StudentResponse>.Failure(gate.Error!);
         var student = await _uow.Repository<Student>().GetByIdAsync(id, ct);
         if (student is null) return Result<StudentResponse>.Failure(Error.NotFound("Student"));
         var valid = Validate(new StudentCreateDto
@@ -127,6 +139,12 @@ public sealed class StudentService : IStudentService
 
     public async Task<Result<StudentResponse>> SetActiveAsync(int id, bool isActive, CancellationToken ct = default)
     {
+        // Deactivating a student is the "delete" available for student records:
+        // Affairs needs CanDeleteStudents for it (Admins always pass).
+        var gate = await Ownership.RequireAffairsPermissionAsync(
+            _uow, _currentUser, p => p.CanDeleteStudents,
+            "Student Affairs is not permitted to deactivate student records.", ct);
+        if (!gate.IsSuccess) return Result<StudentResponse>.Failure(gate.Error!);
         var student = await _uow.Repository<Student>().GetByIdAsync(id, ct);
         if (student is null) return Result<StudentResponse>.Failure(Error.NotFound("Student"));
         // Deactivating a student never deletes history: enrollments, grades
@@ -268,12 +286,82 @@ public sealed class ParentService : IParentService
         }
         return Result<List<StudentResponse>>.Success(result);
     }
+
+    // --- Student ↔ parent links (GET/POST/DELETE /api/student-parents) ------
+
+    private async Task<StudentParentResponse> ToLinkResponseAsync(StudentParent link, CancellationToken ct)
+    {
+        var student = await _uow.Repository<Student>().GetByIdAsync(link.StudentId, ct);
+        var parent = await _uow.Repository<Parent>().GetByIdAsync(link.ParentId, ct);
+        return new StudentParentResponse
+        {
+            Id = link.Id,
+            StudentId = link.StudentId,
+            StudentName = student?.FullName ?? string.Empty,
+            ParentId = link.ParentId,
+            ParentName = parent?.FullName ?? string.Empty,
+            RelationshipType = link.RelationshipType,
+            IsPrimaryContact = link.IsPrimaryContact,
+            CanReceiveNotifications = link.CanReceiveNotifications
+        };
+    }
+
+    public async Task<Result<List<StudentParentResponse>>> GetLinksAsync(CancellationToken ct = default)
+    {
+        // Role scoping: Admin/Affairs see all; Teacher sees links for students
+        // in assigned classes; Student sees own links; Parent sees own links.
+        var visibleStudentIds = await Ownership.VisibleStudentIdsAsync(_uow, _currentUser, ct);
+        var all = await _uow.Repository<StudentParent>().GetAllAsync(ct);
+        var filtered = all.Where(l =>
+            (visibleStudentIds is null || visibleStudentIds.Contains(l.StudentId)) &&
+            (!_currentUser.IsParent || _currentUser.LinkedParentId == l.ParentId)).ToList();
+        var result = new List<StudentParentResponse>();
+        foreach (var link in filtered.OrderBy(l => l.StudentId)) result.Add(await ToLinkResponseAsync(link, ct));
+        return Result<List<StudentParentResponse>>.Success(result);
+    }
+
+    public async Task<Result<StudentParentResponse>> GetLinkByIdAsync(int id, CancellationToken ct = default)
+    {
+        var link = await _uow.Repository<StudentParent>().GetByIdAsync(id, ct);
+        if (link is null) return Result<StudentParentResponse>.Failure(Error.NotFound("Parent link"));
+        var allowed = await Ownership.CanViewStudentAsync(_uow, _currentUser, link.StudentId, ct);
+        if (!allowed.IsSuccess) return Result<StudentParentResponse>.Failure(allowed.Error!);
+        if (_currentUser.IsParent && _currentUser.LinkedParentId != link.ParentId)
+            return Result<StudentParentResponse>.Failure(Error.Forbidden("Parents can only view their own links."));
+        return Result<StudentParentResponse>.Success(await ToLinkResponseAsync(link, ct));
+    }
+
+    public async Task<Result<StudentParentResponse>> CreateLinkAsync(LinkParentDto dto, CancellationToken ct = default)
+    {
+        var created = await LinkToStudentAsync(dto, ct);
+        if (!created.IsSuccess) return Result<StudentParentResponse>.Failure(created.Error!);
+        var link = await _uow.Repository<StudentParent>()
+            .FirstOrDefaultAsync(sp => sp.StudentId == dto.StudentId && sp.ParentId == dto.ParentId, ct);
+        return link is null
+            ? Result<StudentParentResponse>.Failure(Error.NotFound("Parent link"))
+            : Result<StudentParentResponse>.Success(await ToLinkResponseAsync(link, ct));
+    }
+
+    public async Task<Result> DeleteLinkAsync(int id, CancellationToken ct = default)
+    {
+        var link = await _uow.Repository<StudentParent>().GetByIdAsync(id, ct);
+        if (link is null) return Result.Failure(Error.NotFound("Parent link"));
+        _uow.Repository<StudentParent>().Remove(link);
+        await _uow.SaveChangesAsync(ct);
+        return Result.Success();
+    }
 }
 
 public sealed class TeacherService : ITeacherService
 {
     private readonly IUnitOfWork _uow;
-    public TeacherService(IUnitOfWork uow) => _uow = uow;
+    private readonly ICurrentUserService _currentUser;
+
+    public TeacherService(IUnitOfWork uow, ICurrentUserService currentUser)
+    {
+        _uow = uow;
+        _currentUser = currentUser;
+    }
 
     private static TeacherResponse ToResponse(Teacher t) => new()
     {
@@ -285,18 +373,50 @@ public sealed class TeacherService : ITeacherService
         IsActive = t.IsActive
     };
 
+    /// <summary>Basic read for Affairs: name + status only — a teacher's
+    /// address and phone number are private and never leave the backend
+    /// for Affairs staff.</summary>
+    private static TeacherResponse ToBasicResponse(Teacher t) => new()
+    {
+        Id = t.Id,
+        FullName = t.FullName,
+        Address = string.Empty,
+        PhoneNumber = string.Empty,
+        HireDate = t.HireDate,
+        IsActive = t.IsActive
+    };
+
     public async Task<Result<List<TeacherResponse>>> GetAllAsync(CancellationToken ct = default)
     {
+        // No authenticated user may read all teachers' private data:
+        // Admin sees everything; Affairs sees names only; a Teacher sees only
+        // their own record; Students and Parents see none (they meet teachers
+        // through their timetable and dashboard, not this list).
+        if (_currentUser.IsStudent || _currentUser.IsParent)
+            return Result<List<TeacherResponse>>.Failure(Error.Forbidden("Only staff can view teacher records."));
+        if (_currentUser.IsTeacher)
+        {
+            if (_currentUser.LinkedTeacherId is null)
+                return Result<List<TeacherResponse>>.Success(new List<TeacherResponse>());
+            var self = await _uow.Repository<Teacher>().GetByIdAsync(_currentUser.LinkedTeacherId.Value, ct);
+            return Result<List<TeacherResponse>>.Success(
+                self is null ? new List<TeacherResponse>() : new List<TeacherResponse> { ToResponse(self) });
+        }
         var all = await _uow.Repository<Teacher>().GetAllAsync(ct);
-        return Result<List<TeacherResponse>>.Success(all.OrderBy(t => t.FullName).Select(ToResponse).ToList());
+        return Result<List<TeacherResponse>>.Success(all.OrderBy(t => t.FullName)
+            .Select(t => _currentUser.IsAffairs ? ToBasicResponse(t) : ToResponse(t)).ToList());
     }
 
     public async Task<Result<TeacherResponse>> GetByIdAsync(int id, CancellationToken ct = default)
     {
+        if (_currentUser.IsStudent || _currentUser.IsParent)
+            return Result<TeacherResponse>.Failure(Error.Forbidden("Only staff can view teacher records."));
+        if (_currentUser.IsTeacher && _currentUser.LinkedTeacherId != id)
+            return Result<TeacherResponse>.Failure(Error.Forbidden("Teachers can only view their own record."));
         var teacher = await _uow.Repository<Teacher>().GetByIdAsync(id, ct);
-        return teacher is null
-            ? Result<TeacherResponse>.Failure(Error.NotFound("Teacher"))
-            : Result<TeacherResponse>.Success(ToResponse(teacher));
+        if (teacher is null) return Result<TeacherResponse>.Failure(Error.NotFound("Teacher"));
+        return Result<TeacherResponse>.Success(
+            _currentUser.IsAffairs ? ToBasicResponse(teacher) : ToResponse(teacher));
     }
 
     public async Task<Result<TeacherResponse>> CreateAsync(TeacherCreateDto dto, CancellationToken ct = default)

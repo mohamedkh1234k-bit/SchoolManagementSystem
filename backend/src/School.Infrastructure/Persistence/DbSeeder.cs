@@ -210,12 +210,22 @@ public static class DbSeeder
             new Announcement { Title = "Teachers meeting", Body = "Monthly teachers meeting on Thursday at 12:00 in the staff room.", Audience = AnnouncementAudience.Teachers, AcademicYearId = year2526.Id });
         await db.SaveChangesAsync(ct);
 
+        var adminUser = new AppUser { FullName = "System Admin", Email = "admin@school.local", PasswordHash = hasher.Hash("Admin123!"), Role = UserRole.Admin };
+        var affairsUser = new AppUser { FullName = "Student Affairs", Email = "affairs@school.local", PasswordHash = hasher.Hash("Affairs123!"), Role = UserRole.Affairs };
         db.Users.AddRange(
-            new AppUser { FullName = "System Admin", Email = "admin@school.local", PasswordHash = hasher.Hash("Admin123!"), Role = UserRole.Admin },
-            new AppUser { FullName = "Student Affairs", Email = "affairs@school.local", PasswordHash = hasher.Hash("Affairs123!"), Role = UserRole.Affairs },
+            adminUser,
+            affairsUser,
             new AppUser { FullName = "Ahmed Hassan", Email = "ahmed@school.local", PasswordHash = hasher.Hash("Teacher123!"), Role = UserRole.Teacher, LinkedTeacherId = ahmed.Id },
             new AppUser { FullName = "Youssef Mohamed", Email = "student1@school.local", PasswordHash = hasher.Hash("Student123!"), Role = UserRole.Student, LinkedStudentId = students[0].Id },
             new AppUser { FullName = "Mohamed Ali", Email = "parent1@school.local", PasswordHash = hasher.Hash("Parent123!"), Role = UserRole.Parent, LinkedParentId = parent1.Id });
+        await db.SaveChangesAsync(ct);
+
+        // The seeded Affairs user starts with the spec defaults: can create
+        // Student/Teacher/Parent accounts, reset passwords and activate /
+        // deactivate accounts; cannot create Admin/Affairs accounts, add
+        // grades, edit/delete students or delete accounts until an Admin
+        // grants it (PUT /api/admin/affairs-permissions/{userId}).
+        db.AffairsPermissions.Add(new AffairsPermissions { UserId = affairsUser.Id });
         await db.SaveChangesAsync(ct);
     }
 }

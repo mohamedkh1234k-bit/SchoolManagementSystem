@@ -38,7 +38,7 @@ public sealed class StudentsController : ApiControllerBase
         => Respond(await _service.UpdateAsync(id, dto, ct));
 
     [HttpPost("{id:int}/set-active")]
-    [Authorize(Roles = "Admin")]
+    [Authorize(Roles = "Admin,Affairs")]
     public async Task<ActionResult<Result<StudentResponse>>> SetActive(int id, [FromQuery] bool isActive, CancellationToken ct)
         => Respond(await _service.SetActiveAsync(id, isActive, ct));
 }

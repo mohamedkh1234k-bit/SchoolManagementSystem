@@ -87,6 +87,23 @@ public sealed class AttendanceService : IAttendanceService
         });
     }
 
+    /// <summary>Plain list for GET /api/attendance (optional ?date= filter).
+    /// Role-scoped: Admin/Affairs see all; Teacher sees assigned classes;
+    /// Student sees own rows; Parent sees children's rows.</summary>
+    public async Task<Result<List<AttendanceResponse>>> GetAllAsync(DateTime? date = null, CancellationToken ct = default)
+    {
+        var visibleEnrollmentIds = await Ownership.VisibleEnrollmentIdsAsync(_uow, _currentUser, ct);
+        var all = date is null
+            ? await _uow.Repository<Attendance>().GetAllAsync(ct)
+            : await _uow.Repository<Attendance>().FindAsync(a => a.Date.Date == date.Value.Date, ct);
+        var result = new List<AttendanceResponse>();
+        foreach (var a in all
+                     .Where(a => visibleEnrollmentIds is null || visibleEnrollmentIds.Contains(a.StudentEnrollmentId))
+                     .OrderByDescending(a => a.Date))
+            result.Add(await ToResponseAsync(_uow, a, ct));
+        return Result<List<AttendanceResponse>>.Success(result);
+    }
+
     public async Task<Result<List<AttendanceResponse>>> GetByClassAsync(int classId, DateTime date, CancellationToken ct = default)
     {
         var allowed = await Ownership.CanViewClassAsync(_uow, _currentUser, classId, ct);
@@ -200,11 +217,17 @@ public sealed class AssessmentService : IAssessmentService
 
     public async Task<Result<List<AssessmentResponse>>> GetAllAsync(int? classId = null, CancellationToken ct = default)
     {
+        // Role scoping: Admin/Affairs see all; Teacher sees assessments in
+        // assigned classes; Student sees own class; Parent sees children's classes.
+        var visibleClassIds = await Ownership.VisibleClassIdsAsync(_uow, _currentUser, ct);
         var all = classId is null
             ? await _uow.Repository<Assessment>().GetAllAsync(ct)
             : await _uow.Repository<Assessment>().FindAsync(a => a.ClassId == classId.Value, ct);
         var result = new List<AssessmentResponse>();
-        foreach (var a in all.OrderByDescending(a => a.AssessmentDate)) result.Add(await ToResponseAsync(_uow, a, ct));
+        foreach (var a in all
+                     .Where(a => visibleClassIds is null || visibleClassIds.Contains(a.ClassId))
+                     .OrderByDescending(a => a.AssessmentDate))
+            result.Add(await ToResponseAsync(_uow, a, ct));
         return Result<List<AssessmentResponse>>.Success(result);
     }
 
@@ -297,6 +320,19 @@ public sealed class GradeService : IGradeService
         };
     }
 
+    /// <summary>Plain list for GET /api/grades. Role-scoped: Admin/Affairs see
+    /// all; Teacher sees grades in assigned classes; Student sees own grades;
+    /// Parent sees children's grades.</summary>
+    public async Task<Result<List<GradeResponse>>> GetAllAsync(CancellationToken ct = default)
+    {
+        var visibleEnrollmentIds = await Ownership.VisibleEnrollmentIdsAsync(_uow, _currentUser, ct);
+        var all = await _uow.Repository<StudentGrade>().GetAllAsync(ct);
+        var result = new List<GradeResponse>();
+        foreach (var g in all.Where(g => visibleEnrollmentIds is null || visibleEnrollmentIds.Contains(g.StudentEnrollmentId)))
+            result.Add(await ToResponseAsync(_uow, g, ct));
+        return Result<List<GradeResponse>>.Success(result);
+    }
+
     public async Task<Result<List<GradeResponse>>> GetByAssessmentAsync(int assessmentId, CancellationToken ct = default)
     {
         var assessment = await _uow.Repository<Assessment>().GetByIdAsync(assessmentId, ct);
@@ -340,6 +376,14 @@ public sealed class GradeService : IGradeService
                 g.AssessmentId == dto.AssessmentId && g.StudentEnrollmentId == dto.StudentEnrollmentId, ct))
             return Result<GradeResponse>.Failure(Error.Conflict(
                 "A grade already exists for this student in this assessment. Use update to change it."));
+        if (_currentUser.IsAffairs)
+        {
+            // Affairs may only add grades when an Admin granted CanAddGrades.
+            var gate = await Ownership.RequireAffairsPermissionAsync(
+                _uow, _currentUser, p => p.CanAddGrades,
+                "Student Affairs is not permitted to add grades.", ct);
+            if (!gate.IsSuccess) return Result<GradeResponse>.Failure(gate.Error!);
+        }
         if (_currentUser.IsTeacher)
         {
             if (_currentUser.LinkedTeacherId is null)
@@ -370,6 +414,14 @@ public sealed class GradeService : IGradeService
             return Result<GradeResponse>.Failure(Error.Validation("Score cannot be negative."));
         if (score > assessment.MaxScore)
             return Result<GradeResponse>.Failure(Error.Validation($"Score cannot exceed MaxScore ({assessment.MaxScore})."));
+        if (_currentUser.IsAffairs)
+        {
+            // Affairs may only change grades when an Admin granted CanAddGrades.
+            var gate = await Ownership.RequireAffairsPermissionAsync(
+                _uow, _currentUser, p => p.CanAddGrades,
+                "Student Affairs is not permitted to add grades.", ct);
+            if (!gate.IsSuccess) return Result<GradeResponse>.Failure(gate.Error!);
+        }
         if (_currentUser.IsTeacher)
         {
             if (_currentUser.LinkedTeacherId is null)

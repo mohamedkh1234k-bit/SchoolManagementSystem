@@ -49,6 +49,7 @@ builder.Services.AddScoped<ITimetableService, TimetableService>();
 builder.Services.AddScoped<IAnnouncementService, AnnouncementService>();
 builder.Services.AddScoped<IAuthService, AuthService>();
 builder.Services.AddScoped<IDashboardService, DashboardService>();
+builder.Services.AddScoped<IReportService, ReportService>();
 
 // JWT Bearer authentication (8h tokens, HMAC SHA-256).
 var jwtKey = builder.Configuration["Jwt:Key"]

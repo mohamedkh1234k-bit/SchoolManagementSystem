@@ -47,6 +47,30 @@ public sealed class TimetableService : ITimetableService
     private static bool Overlaps(TimeSpan startA, TimeSpan endA, TimeSpan startB, TimeSpan endB)
         => startA < endB && startB < endA;
 
+    /// <summary>Plain list for GET /api/timetable. Role-scoped: Admin/Affairs see
+    /// all; Teacher sees own entries; Student sees own class; Parent sees
+    /// children's classes.</summary>
+    public async Task<Result<List<TimetableResponse>>> GetAllAsync(CancellationToken ct = default)
+    {
+        var all = await _uow.Repository<TimetableEntry>().GetAllAsync(ct);
+        IEnumerable<TimetableEntry> filtered = all;
+        if (_currentUser.IsTeacher)
+        {
+            if (_currentUser.LinkedTeacherId is null)
+                return Result<List<TimetableResponse>>.Success(new List<TimetableResponse>());
+            filtered = all.Where(t => t.TeacherId == _currentUser.LinkedTeacherId.Value);
+        }
+        else if (!_currentUser.IsAdmin && !_currentUser.IsAffairs)
+        {
+            var visibleClassIds = await Ownership.VisibleClassIdsAsync(_uow, _currentUser, ct);
+            filtered = all.Where(t => visibleClassIds is not null && visibleClassIds.Contains(t.ClassId));
+        }
+        var result = new List<TimetableResponse>();
+        foreach (var t in filtered.OrderBy(t => t.DayOfWeek).ThenBy(t => t.StartTime))
+            result.Add(await ToResponseAsync(_uow, t, ct));
+        return Result<List<TimetableResponse>>.Success(result);
+    }
+
     public async Task<Result<List<TimetableResponse>>> GetByClassAsync(int classId, CancellationToken ct = default)
     {
         var allowed = await Ownership.CanViewClassAsync(_uow, _currentUser, classId, ct);
@@ -62,6 +86,8 @@ public sealed class TimetableService : ITimetableService
     {
         if (_currentUser.IsTeacher && _currentUser.LinkedTeacherId != teacherId)
             return Result<List<TimetableResponse>>.Failure(Error.Forbidden("Teachers can only view their own timetable."));
+        if (_currentUser.IsStudent || _currentUser.IsParent)
+            return Result<List<TimetableResponse>>.Failure(Error.Forbidden("Students and parents view timetables through their own class, not by teacher."));
         var entries = await _uow.Repository<TimetableEntry>().FindAsync(t => t.TeacherId == teacherId, ct);
         var result = new List<TimetableResponse>();
         foreach (var t in entries.OrderBy(t => t.DayOfWeek).ThenBy(t => t.StartTime))

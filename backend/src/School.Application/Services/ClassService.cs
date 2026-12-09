@@ -39,11 +39,15 @@ public sealed class ClassService : IClassService
 
     public async Task<Result<List<ClassResponse>>> GetAllAsync(int? academicYearId = null, CancellationToken ct = default)
     {
+        // Role scoping: Admin/Affairs see all classes; Teacher sees assigned
+        // classes; Student sees own class; Parent sees children's classes.
+        var visibleIds = await Ownership.VisibleClassIdsAsync(_uow, _currentUser, ct);
         var all = academicYearId is null
             ? await _uow.Repository<SchoolClass>().GetAllAsync(ct)
             : await _uow.Repository<SchoolClass>().FindAsync(c => c.AcademicYearId == academicYearId.Value, ct);
         var result = new List<ClassResponse>();
-        foreach (var c in all.OrderBy(c => c.Name)) result.Add(await ToResponseAsync(_uow, c, ct));
+        foreach (var c in all.Where(c => visibleIds is null || visibleIds.Contains(c.Id)).OrderBy(c => c.Name))
+            result.Add(await ToResponseAsync(_uow, c, ct));
         return Result<List<ClassResponse>>.Success(result);
     }
 
@@ -175,8 +179,12 @@ public sealed class EnrollmentService : IEnrollmentService
 
     public async Task<Result<List<EnrollmentResponse>>> GetAllAsync(int? classId = null, int? studentId = null, CancellationToken ct = default)
     {
+        // Role scoping: Admin/Affairs see all; Teacher sees enrollments in
+        // assigned classes; Student sees own enrollments; Parent sees children's.
+        var visibleIds = await Ownership.VisibleEnrollmentIdsAsync(_uow, _currentUser, ct);
         var all = await _uow.Repository<StudentEnrollment>().GetAllAsync(ct);
         var filtered = all.Where(e =>
+            (visibleIds is null || visibleIds.Contains(e.Id)) &&
             (classId is null || e.ClassId == classId.Value) &&
             (studentId is null || e.StudentId == studentId.Value)).ToList();
         var result = new List<EnrollmentResponse>();
@@ -282,7 +290,13 @@ public sealed class EnrollmentService : IEnrollmentService
 public sealed class AssignmentService : IAssignmentService
 {
     private readonly IUnitOfWork _uow;
-    public AssignmentService(IUnitOfWork uow) => _uow = uow;
+    private readonly ICurrentUserService _currentUser;
+
+    public AssignmentService(IUnitOfWork uow, ICurrentUserService currentUser)
+    {
+        _uow = uow;
+        _currentUser = currentUser;
+    }
 
     internal static async Task<AssignmentResponse> ToResponseAsync(IUnitOfWork uow, TeachingAssignment a, CancellationToken ct)
     {
@@ -312,6 +326,17 @@ public sealed class AssignmentService : IAssignmentService
 
     public async Task<Result<List<AssignmentResponse>>> GetAllAsync(int? teacherId = null, int? classId = null, CancellationToken ct = default)
     {
+        // Teaching assignments are only visible to Admins and the assigned
+        // teacher: Affairs has no access to them (per the spec), and Students
+        // and Parents meet their teachers through the timetable, not here.
+        if (_currentUser.IsAffairs || _currentUser.IsStudent || _currentUser.IsParent)
+            return Result<List<AssignmentResponse>>.Failure(Error.Forbidden("Teaching assignments are only visible to Admins and the assigned teacher."));
+        if (_currentUser.IsTeacher)
+        {
+            if (_currentUser.LinkedTeacherId is null)
+                return Result<List<AssignmentResponse>>.Success(new List<AssignmentResponse>());
+            teacherId = _currentUser.LinkedTeacherId.Value;
+        }
         var all = await _uow.Repository<TeachingAssignment>().GetAllAsync(ct);
         var filtered = all.Where(a =>
             (teacherId is null || a.TeacherId == teacherId.Value) &&
@@ -324,9 +349,13 @@ public sealed class AssignmentService : IAssignmentService
     public async Task<Result<AssignmentResponse>> GetByIdAsync(int id, CancellationToken ct = default)
     {
         var assignment = await _uow.Repository<TeachingAssignment>().GetByIdAsync(id, ct);
-        return assignment is null
-            ? Result<AssignmentResponse>.Failure(Error.NotFound("Teaching assignment"))
-            : Result<AssignmentResponse>.Success(await ToResponseAsync(_uow, assignment, ct));
+        if (assignment is null)
+            return Result<AssignmentResponse>.Failure(Error.NotFound("Teaching assignment"));
+        if (_currentUser.IsAffairs || _currentUser.IsStudent || _currentUser.IsParent)
+            return Result<AssignmentResponse>.Failure(Error.Forbidden("Teaching assignments are only visible to Admins and the assigned teacher."));
+        if (_currentUser.IsTeacher && _currentUser.LinkedTeacherId != assignment.TeacherId)
+            return Result<AssignmentResponse>.Failure(Error.Forbidden("Teachers can only view their own assignments."));
+        return Result<AssignmentResponse>.Success(await ToResponseAsync(_uow, assignment, ct));
     }
 
     public async Task<Result<AssignmentResponse>> CreateAsync(AssignmentCreateDto dto, CancellationToken ct = default)

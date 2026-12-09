@@ -47,7 +47,6 @@ public sealed class EnrollmentsController : ApiControllerBase
     public EnrollmentsController(IEnrollmentService service) => _service = service;
 
     [HttpGet]
-    [Authorize(Roles = "Admin,Teacher,Affairs")]
     public async Task<ActionResult<Result<List<EnrollmentResponse>>>> GetAll(
         [FromQuery] int? classId, [FromQuery] int? studentId, CancellationToken ct)
         => Respond(await _service.GetAllAsync(classId, studentId, ct));

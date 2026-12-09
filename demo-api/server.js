@@ -8,6 +8,7 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 
 const PORT = process.env.PORT ? Number(process.env.PORT) : 5000;
 const DATA_FILE = path.join(__dirname, 'data.json');
@@ -22,6 +23,35 @@ function mondayOfThisWeek() {
 }
 function iso(d) { return d.toISOString().slice(0, 10); }
 function addDays(d, n) { const x = new Date(d); x.setDate(x.getDate() + n); return x; }
+
+// ---------------------------------------------------------------- affairs permissions
+// Per-Affairs-user permission flags (camelCase JSON). Seeded for affairs@school.local.
+// Admin configures them via GET/PUT /api/admin/affairs-permissions/{userId}.
+const DEFAULT_AFFAIRS_PERMISSIONS = {
+  CanCreateStudentAccount: true,
+  CanCreateTeacherAccount: true,
+  CanCreateParentAccount: true,
+  CanCreateAffairsAccount: false,
+  CanResetPassword: true,
+  CanActivateDeactivate: true,
+  CanAddGrades: false,
+  CanEditStudents: false,
+  CanDeleteStudents: false,
+  CanDeleteAccounts: false,
+};
+function getAffairsPermissions(userId) {
+  const stored = (store.affairsPermissions || {})[String(userId)];
+  return stored ? { ...DEFAULT_AFFAIRS_PERMISSIONS, ...stored } : { ...DEFAULT_AFFAIRS_PERMISSIONS };
+}
+function requireAffairsFlag(user, flag) {
+  // Admins are never limited by Affairs flags; only Affairs callers are checked.
+  if (user.role === 'Affairs' && !getAffairsPermissions(user.id)[flag]) {
+    bad('FORBIDDEN', 'Your Student Affairs permissions do not allow this action. Ask an Admin to grant it.', 403);
+  }
+}
+function genTempPassword() {
+  return 'Temp' + crypto.randomInt(100000, 999999) + '!';
+}
 
 function seed() {
   const mon = mondayOfThisWeek();
@@ -70,14 +100,14 @@ function seed() {
   }
   return {
     users: [
-      { id: 1, email: 'admin@school.local', password: 'Admin123!', role: 'Admin', fullName: 'School Admin', linkedId: null },
-      { id: 2, email: 'ahmed@school.local', password: 'Teacher123!', role: 'Teacher', fullName: 'Ahmed Hassan', linkedId: 1 },
-      { id: 3, email: 'sara@school.local', password: 'Teacher123!', role: 'Teacher', fullName: 'Sara Ali', linkedId: 2 },
-      { id: 4, email: 'omar@school.local', password: 'Teacher123!', role: 'Teacher', fullName: 'Omar Khaled', linkedId: 3 },
-      { id: 5, email: 'student1@school.local', password: 'Student123!', role: 'Student', fullName: 'Adam Mohamed', linkedId: 1 },
-      { id: 6, email: 'parent1@school.local', password: 'Parent123!', role: 'Parent', fullName: 'Mohamed Ali', linkedId: 1 },
-      { id: 7, email: 'parent2@school.local', password: 'Parent123!', role: 'Parent', fullName: 'Hala Mostafa', linkedId: 2 },
-      { id: 8, email: 'affairs@school.local', password: 'Affairs123!', role: 'Affairs', fullName: 'Student Affairs', linkedId: null },
+      { id: 1, email: 'admin@school.local', password: 'Admin123!', role: 'Admin', fullName: 'School Admin', linkedId: null, isActive: true, createdAt: '2025-08-01' },
+      { id: 2, email: 'ahmed@school.local', password: 'Teacher123!', role: 'Teacher', fullName: 'Ahmed Hassan', linkedId: 1, isActive: true, createdAt: '2025-08-01' },
+      { id: 3, email: 'sara@school.local', password: 'Teacher123!', role: 'Teacher', fullName: 'Sara Ali', linkedId: 2, isActive: true, createdAt: '2025-08-01' },
+      { id: 4, email: 'omar@school.local', password: 'Teacher123!', role: 'Teacher', fullName: 'Omar Khaled', linkedId: 3, isActive: true, createdAt: '2025-08-01' },
+      { id: 5, email: 'student1@school.local', password: 'Student123!', role: 'Student', fullName: 'Adam Mohamed', linkedId: 1, isActive: true, createdAt: '2025-08-01' },
+      { id: 6, email: 'parent1@school.local', password: 'Parent123!', role: 'Parent', fullName: 'Mohamed Ali', linkedId: 1, isActive: true, createdAt: '2025-08-01' },
+      { id: 7, email: 'parent2@school.local', password: 'Parent123!', role: 'Parent', fullName: 'Hala Mostafa', linkedId: 2, isActive: true, createdAt: '2025-08-01' },
+      { id: 8, email: 'affairs@school.local', password: 'Affairs123!', role: 'Affairs', fullName: 'Student Affairs', linkedId: null, isActive: true, createdAt: '2025-08-01' },
     ],
     academicYears: [
       { id: 1, name: '2025-2026', startDate: '2025-09-01', endDate: '2026-06-30', status: 'Active' },
@@ -187,6 +217,8 @@ function seed() {
       { id: 2, title: 'Parent-Teacher Meeting', body: 'The first parent-teacher meeting is on Thursday at 4:00 PM in the main hall.', targetRole: 'Parent', createdAt: '2025-09-05' },
       { id: 3, title: 'Science Fair', body: 'Students of Grade 1 and 2 can register for the science fair before the end of this month.', targetRole: 'All', createdAt: '2025-09-08' },
     ],
+    affairsPermissions: { 8: { ...DEFAULT_AFFAIRS_PERMISSIONS } },
+    passwordResetTokens: [],
   };
 }
 
@@ -197,6 +229,23 @@ try {
 } catch (e) {
   store = seed();
   fs.writeFileSync(DATA_FILE, JSON.stringify(store, null, 2));
+}
+// Migrate older data.json files: users gain isActive/createdAt, and the
+// affairs-permissions + password-reset stores are created if missing.
+{
+  let migrated = false;
+  (store.users || []).forEach((u) => {
+    if (u.isActive === undefined) { u.isActive = true; migrated = true; }
+    if (!u.createdAt) { u.createdAt = '2025-08-01'; migrated = true; }
+  });
+  if (!store.affairsPermissions) { store.affairsPermissions = {}; migrated = true; }
+  const affUser = (store.users || []).find((x) => x.role === 'Affairs');
+  if (affUser && !store.affairsPermissions[String(affUser.id)]) {
+    store.affairsPermissions[String(affUser.id)] = { ...DEFAULT_AFFAIRS_PERMISSIONS };
+    migrated = true;
+  }
+  if (!store.passwordResetTokens) { store.passwordResetTokens = []; migrated = true; }
+  if (migrated) fs.writeFileSync(DATA_FILE, JSON.stringify(store, null, 2));
 }
 function save() { fs.writeFileSync(DATA_FILE, JSON.stringify(store, null, 2)); }
 function nextId(list) { return list.reduce((m, x) => Math.max(m, x.id), 0) + 1; }
@@ -241,7 +290,9 @@ function authUser(req) {
   try {
     const payload = JSON.parse(Buffer.from(m[1], 'base64').toString('utf8'));
     const u = store.users.find((x) => x.email === payload.email && x.role === payload.role);
-    return u ? { email: u.email, role: u.role, linkedId: u.linkedId, fullName: u.fullName } : null;
+    // A deactivated account's token stops working immediately.
+    if (!u || u.isActive === false) return null;
+    return { id: u.id, email: u.email, role: u.role, linkedId: u.linkedId, fullName: u.fullName };
   } catch (e) { return null; }
 }
 function requireAuth(req) {
@@ -255,6 +306,68 @@ function requireRole(req, ...roles) {
   return u;
 }
 function publicUser(u) { return { email: u.email, role: u.role, fullName: u.fullName, linkedId: u.linkedId }; }
+
+// ---------------------------------------------------------------- role scoping
+// Every list GET is filtered by the caller's role (never just hidden in the UI).
+// Helpers return null = "all", otherwise the allowed ids.
+function teacherClassIds(user) {
+  return [...new Set(store.assignments.filter((a) => a.teacherId === user.linkedId && a.isActive).map((a) => a.classId))];
+}
+function studentActiveEnrollment(studentId) {
+  return store.enrollments.find((e) => e.studentId === studentId && e.status === 'Active');
+}
+function parentChildIds(user) {
+  return store.studentParents.filter((l) => l.parentId === user.linkedId).map((l) => l.studentId);
+}
+function classIdsFor(user) {
+  if (user.role === 'Admin' || user.role === 'Affairs') return null;
+  if (user.role === 'Teacher') return teacherClassIds(user);
+  if (user.role === 'Student') { const e = studentActiveEnrollment(user.linkedId); return e ? [e.classId] : []; }
+  if (user.role === 'Parent') {
+    return [...new Set(parentChildIds(user).map((id) => { const e = studentActiveEnrollment(id); return e ? e.classId : null; }).filter(Boolean))];
+  }
+  return [];
+}
+function studentIdsFor(user) {
+  if (user.role === 'Admin' || user.role === 'Affairs') return null;
+  if (user.role === 'Teacher') {
+    const cids = teacherClassIds(user);
+    return [...new Set(store.enrollments.filter((e) => cids.includes(e.classId) && e.status === 'Active').map((e) => e.studentId))];
+  }
+  if (user.role === 'Student') return [user.linkedId];
+  if (user.role === 'Parent') return parentChildIds(user);
+  return [];
+}
+function enrollmentIdsFor(user) {
+  const sids = studentIdsFor(user);
+  if (sids === null) return null;
+  return store.enrollments.filter((e) => sids.includes(e.studentId)).map((e) => e.id);
+}
+function scopedList(items, q) {
+  let out = [...items];
+  for (const [k, v] of Object.entries(q)) {
+    if (v === '' || v === undefined) continue;
+    out = out.filter((x) => String(x[k]) === String(v));
+  }
+  return ok(out);
+}
+// Out-of-scope single items look exactly like missing ones (404, no leak).
+function requireVisible(idList, id, label) {
+  if (idList !== null && !idList.includes(Number(id))) bad('NOT_FOUND', label + ' not found.', 404);
+}
+// Projections that strip private fields for limited roles.
+function studentBasic(s) { return { id: s.id, fullName: s.fullName, dateOfBirth: s.dateOfBirth, gender: s.gender, isActive: s.isActive }; }
+function parentBasic(p) {
+  const u = store.users.find((x) => x.role === 'Parent' && x.linkedId === p.id);
+  return { id: p.id, fullName: p.fullName, email: p.email, role: 'Parent', isActive: u ? u.isActive : true };
+}
+function teacherSubjects(teacherId) {
+  const gsIds = [...new Set(store.assignments.filter((a) => a.teacherId === teacherId && a.isActive).map((a) => a.gradeSubjectId))];
+  return gsIds.map((id) => { const gs = find(store.gradeSubjects, id); const s = gs && find(store.subjects, gs.subjectId); return s ? s.name : null; }).filter(Boolean);
+}
+function teacherEmail(teacherId) { const u = store.users.find((x) => x.role === 'Teacher' && x.linkedId === teacherId); return u ? u.email : ''; }
+function teacherBasic(t) { return { id: t.id, fullName: t.fullName, email: teacherEmail(t.id), subjects: teacherSubjects(t.id), isActive: t.isActive }; }
+function teacherNameSubjects(t) { return { id: t.id, fullName: t.fullName, subjects: teacherSubjects(t.id) }; }
 
 // ---------------------------------------------------------------- handlers
 function getByIdOr404(list, id, label) {
@@ -671,22 +784,131 @@ function dashboardAffairs() {
 }
 
 // ---------------------------------------------------------------- reports
-function reportAttendance() {
-  return ok(store.classes.map((c) => {
+function reportAttendance(classIds) {
+  const classes = classIds ? store.classes.filter((c) => classIds.includes(c.id)) : store.classes;
+  return ok(classes.map((c) => {
     const enrIds = store.enrollments.filter((e) => e.classId === c.id).map((e) => e.id);
     const recs = store.attendance.filter((a) => enrIds.includes(a.studentEnrollmentId));
     return { classId: c.id, className: c.name, totalRecords: recs.length, present: recs.filter((r) => r.status === 'Present').length, absent: recs.filter((r) => r.status === 'Absent').length, late: recs.filter((r) => r.status === 'Late').length, excused: recs.filter((r) => r.status === 'Excused').length, attendanceRate: attendancePct(recs) };
   }));
 }
-function reportGrades() {
+function reportGrades(classIds) {
   return ok(store.subjects.map((s) => {
     const gsIds = store.gradeSubjects.filter((gs) => gs.subjectId === s.id).map((gs) => gs.id);
-    const asIds = store.assessments.filter((a) => gsIds.includes(a.gradeSubjectId)).map((a) => a.id);
+    let asList = store.assessments.filter((a) => gsIds.includes(a.gradeSubjectId));
+    if (classIds) asList = asList.filter((a) => classIds.includes(a.classId));
+    const asIds = asList.map((a) => a.id);
     const gs = store.grades.filter((g) => asIds.includes(g.assessmentId));
     const avg = gs.length ? Math.round((gs.reduce((sum, g) => sum + g.score, 0) / gs.length) * 10) / 10 : null;
-    const max = gs.length ? Math.max(...store.assessments.filter((a) => asIds.includes(a.id)).map((a) => a.maxScore)) : null;
+    const max = asList.length ? Math.max(...asList.map((a) => a.maxScore)) : null;
     return { subjectId: s.id, subjectName: s.name, gradesCount: gs.length, averageScore: avg, maxScore: max };
   }));
+}
+
+// ---------------------------------------------------------------- accounts
+// POST /api/auth/register — Admin any role; Affairs only Student/Teacher/Parent
+// and only with the matching CanCreate* flag. No public access.
+function registerUser(req, b) {
+  const caller = requireAuth(req);
+  const role = b.role;
+  if (!['Admin', 'Teacher', 'Student', 'Parent', 'Affairs'].includes(role)) bad('VALIDATION', 'Role must be Admin, Teacher, Student, Parent or Affairs.');
+  if (!b.name || !b.email) bad('VALIDATION', 'Name and email are required.');
+  if (caller.role === 'Affairs') {
+    if (role === 'Admin' || role === 'Affairs') bad('FORBIDDEN', 'Only an Admin can create Admin or Affairs accounts.', 403);
+    const flag = role === 'Student' ? 'CanCreateStudentAccount' : role === 'Teacher' ? 'CanCreateTeacherAccount' : 'CanCreateParentAccount';
+    requireAffairsFlag(caller, flag);
+  } else if (caller.role !== 'Admin') {
+    bad('FORBIDDEN', 'Only Admin or Affairs can create accounts.', 403);
+  }
+  const email = String(b.email).toLowerCase();
+  if (store.users.some((u) => u.email === email)) bad('VALIDATION', 'An account with this email already exists.');
+  const today = new Date().toISOString().slice(0, 10);
+
+  // Validate the linked profile (and class capacity) BEFORE creating anything.
+  let cls = null;
+  if (role === 'Student' && b.classId) {
+    cls = getByIdOr404(store.classes, b.classId, 'Class');
+    const year = getByIdOr404(store.academicYears, cls.academicYearId, 'Academic year');
+    if (year.status === 'Cancelled') bad('BUSINESS_RULE', 'You cannot enroll students in a cancelled academic year.');
+    const count = store.enrollments.filter((e) => e.classId === cls.id && e.status === 'Active').length;
+    if (count >= cls.capacity) bad('BUSINESS_RULE', 'Class ' + cls.name + ' is full (' + cls.capacity + ' students).');
+  }
+  if (role === 'Teacher' && b.phoneNumber && store.teachers.some((t) => t.phoneNumber === b.phoneNumber)) bad('VALIDATION', 'This phone number is already used by another teacher.');
+  if (role === 'Parent' && Array.isArray(b.childIds)) b.childIds.forEach((id) => getByIdOr404(store.students, id, 'Student'));
+
+  // Create the linked profile record first so the user can point at it.
+  let linkedId = null;
+  if (role === 'Student') {
+    const s = { id: nextId(store.students), fullName: b.name, dateOfBirth: b.dob || '', gender: b.gender || '', address: b.address || '', phoneNumber: b.phoneNumber || '', isActive: true };
+    store.students.push(s);
+    linkedId = s.id;
+    if (cls) store.enrollments.push({ id: nextId(store.enrollments), studentId: s.id, classId: cls.id, academicYearId: cls.academicYearId, enrollmentDate: today, status: 'Active' });
+  } else if (role === 'Teacher') {
+    const t = { id: nextId(store.teachers), fullName: b.name, address: b.address || '', phoneNumber: b.phoneNumber || '', hireDate: today, isActive: true };
+    if (Array.isArray(b.subjects)) t.subjects = b.subjects;
+    store.teachers.push(t);
+    linkedId = t.id;
+  } else if (role === 'Parent') {
+    const p = { id: nextId(store.parents), fullName: b.name, phoneNumber: b.phoneNumber || '', email, address: b.address || '' };
+    store.parents.push(p);
+    linkedId = p.id;
+    if (Array.isArray(b.childIds)) {
+      for (const sid of b.childIds) {
+        if (store.studentParents.some((x) => x.studentId === Number(sid) && x.parentId === p.id)) continue;
+        store.studentParents.push({ id: nextId(store.studentParents), studentId: Number(sid), parentId: p.id, relationshipType: 'Parent', isPrimaryContact: true, canReceiveNotifications: true });
+      }
+    }
+  }
+
+  const tempPassword = b.password ? null : genTempPassword();
+  const user = { id: nextId(store.users), email, password: b.password || tempPassword, role, fullName: b.name, linkedId, isActive: true, createdAt: today };
+  store.users.push(user);
+  if (role === 'Affairs') store.affairsPermissions[String(user.id)] = { ...DEFAULT_AFFAIRS_PERMISSIONS };
+  save();
+  const data = { id: user.id, name: user.fullName, email: user.email, role: user.role };
+  if (tempPassword) data.tempPassword = tempPassword;
+  return { __status: 201, ...ok(data) };
+}
+
+function listUsers(req) {
+  const u = requireAuth(req);
+  if (u.role === 'Admin') return ok(store.users.map((x) => ({ id: x.id, name: x.fullName, email: x.email, role: x.role, isActive: x.isActive, createdAt: x.createdAt })));
+  if (u.role === 'Affairs') return ok(store.users.map((x) => ({ id: x.id, name: x.fullName, email: x.email, role: x.role, isActive: x.isActive })));
+  bad('FORBIDDEN', 'Only Admin or Affairs can list users.', 403);
+}
+
+function setUserActive(req, id, active) {
+  const caller = requireAuth(req);
+  if (caller.role === 'Affairs') requireAffairsFlag(caller, 'CanActivateDeactivate');
+  else if (caller.role !== 'Admin') bad('FORBIDDEN', 'Only Admin or Affairs can activate or deactivate accounts.', 403);
+  const target = getByIdOr404(store.users, id, 'User');
+  if (!active && target.id === caller.id) bad('VALIDATION', 'You cannot deactivate your own account.');
+  target.isActive = active;
+  save();
+  return ok({ id: target.id, email: target.email, role: target.role, isActive: target.isActive });
+}
+
+function resetUserPassword(req, id) {
+  const caller = requireAuth(req);
+  if (caller.role === 'Affairs') requireAffairsFlag(caller, 'CanResetPassword');
+  else if (caller.role !== 'Admin') bad('FORBIDDEN', 'Only Admin or Affairs can reset passwords.', 403);
+  const target = getByIdOr404(store.users, id, 'User');
+  const tempPassword = genTempPassword();
+  target.password = tempPassword;
+  save();
+  return ok({ tempPassword });
+}
+
+function deleteUser(req, id) {
+  const caller = requireAuth(req);
+  if (caller.role === 'Affairs') requireAffairsFlag(caller, 'CanDeleteAccounts');
+  else if (caller.role !== 'Admin') bad('FORBIDDEN', 'Only Admin or Affairs can delete accounts.', 403);
+  const target = getByIdOr404(store.users, id, 'User');
+  if (target.id === caller.id) bad('VALIDATION', 'You cannot delete your own account.');
+  store.users.splice(store.users.indexOf(target), 1);
+  if (store.affairsPermissions) delete store.affairsPermissions[String(target.id)];
+  save();
+  return ok({ deleted: true, id: target.id });
 }
 
 // ---------------------------------------------------------------- router
@@ -715,9 +937,68 @@ route('GET', '/api/health', () => ok({ status: 'ok', service: 'school-management
 route('POST', '/api/auth/login', (req, q, p, b) => {
   const u = store.users.find((x) => x.email === String(b.email || '').toLowerCase() && x.password === b.password);
   if (!u) bad('INVALID_CREDENTIALS', 'Wrong email or password.', 401);
+  if (u.isActive === false) bad('ACCOUNT_INACTIVE', 'This account has been deactivated. Contact the school administrator.', 403);
   return ok({ token: makeToken(u), user: publicUser(u) });
 });
 route('GET', '/api/auth/me', (req) => ok(publicUser(requireAuth(req))));
+route('POST', '/api/auth/register', (req, q, p, b) => registerUser(req, b));
+route('GET', '/api/auth/users', (req) => listUsers(req));
+route('DELETE', '/api/auth/users/:id', (req, q, p) => deleteUser(req, p.id));
+route('POST', '/api/auth/users/:id/activate', (req, q, p) => setUserActive(req, p.id, true));
+route('POST', '/api/auth/users/:id/deactivate', (req, q, p) => setUserActive(req, p.id, false));
+route('POST', '/api/auth/users/:id/reset-password', (req, q, p) => resetUserPassword(req, p.id));
+route('POST', '/api/auth/change-password', (req, q, p, b) => {
+  const u = requireAuth(req);
+  const rec = store.users.find((x) => x.email === u.email);
+  if (!rec) bad('UNAUTHORIZED', 'You must log in first.', 401);
+  if (rec.password !== b.currentPassword) bad('VALIDATION', 'Current password is incorrect.', 400);
+  if (!b.newPassword || String(b.newPassword).length < 6) bad('VALIDATION', 'New password must be at least 6 characters.');
+  rec.password = b.newPassword;
+  save();
+  return ok({ changed: true });
+});
+route('POST', '/api/auth/forgot-password', (req, q, p, b) => {
+  const email = String(b.email || '').toLowerCase();
+  const u = store.users.find((x) => x.email === email);
+  // Generic answer for unknown emails: never leak whether the address exists.
+  if (!u) return ok({ message: 'If an account with that email exists, a password reset token has been sent.' });
+  const token = crypto.randomBytes(24).toString('hex');
+  store.passwordResetTokens = store.passwordResetTokens.filter((t) => t.email !== email);
+  store.passwordResetTokens.push({ token, email, expiresAt: Date.now() + 3600 * 1000 });
+  save();
+  // Demo behaviour: the token is returned directly. In production the token
+  // must be emailed to the user and never returned in the response.
+  return ok({ resetToken: token });
+});
+route('POST', '/api/auth/reset-password', (req, q, p, b) => {
+  const rec = store.passwordResetTokens.find((t) => t.token === b.token);
+  if (!rec || rec.expiresAt < Date.now()) bad('VALIDATION', 'Reset token is invalid or has expired.');
+  const u = store.users.find((x) => x.email === rec.email);
+  if (!u) bad('VALIDATION', 'Reset token is invalid or has expired.');
+  if (!b.newPassword || String(b.newPassword).length < 6) bad('VALIDATION', 'New password must be at least 6 characters.');
+  u.password = b.newPassword;
+  store.passwordResetTokens = store.passwordResetTokens.filter((t) => t.token !== rec.token);
+  save();
+  return ok({ reset: true });
+});
+route('GET', '/api/admin/affairs-permissions/:userId', (req, q, p) => {
+  const u = requireAuth(req);
+  // Admins may read any user's flags; an Affairs user may read only their own
+  // flags (the frontend needs them to render its menu). Writes stay Admin-only.
+  if (u.role !== 'Admin' && !(u.role === 'Affairs' && u.id === Number(p.userId))) bad('FORBIDDEN', 'You can only view your own permissions.', 403);
+  const target = getByIdOr404(store.users, p.userId, 'User');
+  return ok(getAffairsPermissions(target.id));
+});
+route('PUT', '/api/admin/affairs-permissions/:userId', (req, q, p, b) => {
+  requireRole(req, 'Admin');
+  const target = getByIdOr404(store.users, p.userId, 'User');
+  const flags = { ...DEFAULT_AFFAIRS_PERMISSIONS };
+  for (const k of Object.keys(DEFAULT_AFFAIRS_PERMISSIONS)) if (b[k] !== undefined) flags[k] = !!b[k];
+  if (!store.affairsPermissions) store.affairsPermissions = {};
+  store.affairsPermissions[String(target.id)] = flags;
+  save();
+  return ok(flags);
+});
 
 // Academic years
 route('GET', '/api/academic-years', (req) => { requireAuth(req); return listHandler(store.academicYears)(req, {}); });
@@ -763,72 +1044,214 @@ route('DELETE', '/api/grade-subjects/:id', (req, q, p) => { requireRole(req, 'Ad
   if (store.assignments.some((a) => a.gradeSubjectId === gs.id)) bad('BUSINESS_RULE', 'This grade subject has teaching assignments and cannot be deleted.');
 })(req, q, p.id); });
 
-// Students
-route('GET', '/api/students', (req) => { requireAuth(req); return listHandler(store.students)(req, {}); });
-route('GET', '/api/students/:id', (req, q, p) => { requireAuth(req); return ok(getByIdOr404(store.students, p.id, 'Student')); });
+// Students — scoped: Admin all; Affairs all (basic info, no address/phone);
+// Teacher only students in assigned classes; Student only self; Parent only linked children.
+route('GET', '/api/students', (req, q) => {
+  const u = requireAuth(req);
+  const sids = studentIdsFor(u);
+  const items = sids === null ? store.students : store.students.filter((s) => sids.includes(s.id));
+  const result = scopedList(items, q);
+  if (u.role === 'Affairs') result.data = result.data.map(studentBasic);
+  return result;
+});
+route('GET', '/api/students/:id', (req, q, p) => {
+  const u = requireAuth(req);
+  const s = getByIdOr404(store.students, p.id, 'Student');
+  requireVisible(studentIdsFor(u), s.id, 'Student');
+  return ok(u.role === 'Affairs' ? studentBasic(s) : s);
+});
 route('POST', '/api/students', (req, q, p, b) => { requireRole(req, 'Admin', 'Affairs'); return createStudent(b); });
-route('PUT', '/api/students/:id', (req, q, p, b) => { requireRole(req, 'Admin', 'Affairs'); return updateStudent(p.id, b); });
-route('DELETE', '/api/students/:id', (req, q, p) => { requireRole(req, 'Admin'); return deleteHandler(store.students, 'Student', (s) => {
+route('PUT', '/api/students/:id', (req, q, p, b) => {
+  const u = requireRole(req, 'Admin', 'Affairs');
+  requireAffairsFlag(u, 'CanEditStudents');
+  return updateStudent(p.id, b);
+});
+route('DELETE', '/api/students/:id', (req, q, p) => {
+  const u = requireRole(req, 'Admin', 'Affairs');
+  requireAffairsFlag(u, 'CanDeleteStudents');
+  return deleteHandler(store.students, 'Student', (s) => {
   if (store.enrollments.some((e) => e.studentId === s.id)) bad('BUSINESS_RULE', 'This student has enrollments. Deactivate the student instead of deleting.');
 })(req, q, p.id); });
 
-// Parents
-route('GET', '/api/parents', (req) => { requireAuth(req); return listHandler(store.parents)(req, {}); });
-route('GET', '/api/parents/:id', (req, q, p) => { requireAuth(req); return ok(getByIdOr404(store.parents, p.id, 'Parent')); });
+// Parents — scoped: Admin full; Affairs id/name/email/role/status only (no
+// phone/address); Teacher 403; Student only linked parents; Parent only self.
+function parentVisibleIds(user) {
+  if (user.role === 'Admin' || user.role === 'Affairs') return null;
+  if (user.role === 'Teacher') bad('FORBIDDEN', 'Teachers cannot view parent records.', 403);
+  if (user.role === 'Student') return store.studentParents.filter((l) => l.studentId === user.linkedId).map((l) => l.parentId);
+  if (user.role === 'Parent') return [user.linkedId];
+  return [];
+}
+route('GET', '/api/parents', (req, q) => {
+  const u = requireAuth(req);
+  const ids = parentVisibleIds(u);
+  const items = ids === null ? store.parents : store.parents.filter((p) => ids.includes(p.id));
+  const result = scopedList(items, q);
+  if (u.role === 'Affairs') result.data = result.data.map(parentBasic);
+  return result;
+});
+route('GET', '/api/parents/:id', (req, q, p) => {
+  const u = requireAuth(req);
+  const parent = getByIdOr404(store.parents, p.id, 'Parent');
+  requireVisible(parentVisibleIds(u), parent.id, 'Parent');
+  return ok(u.role === 'Affairs' ? parentBasic(parent) : parent);
+});
 route('POST', '/api/parents', (req, q, p, b) => { requireRole(req, 'Admin'); return createParent(b); });
 route('PUT', '/api/parents/:id', (req, q, p, b) => { requireRole(req, 'Admin'); return updateParent(p.id, b); });
 route('DELETE', '/api/parents/:id', (req, q, p) => { requireRole(req, 'Admin'); return deleteHandler(store.parents, 'Parent', (pr) => {
   if (store.studentParents.some((l) => l.parentId === pr.id)) bad('BUSINESS_RULE', 'This parent is linked to students and cannot be deleted.');
 })(req, q, p.id); });
-route('GET', '/api/student-parents', (req, q) => { requireAuth(req); return listHandler(store.studentParents)(req, q); });
+route('GET', '/api/student-parents', (req, q) => {
+  const u = requireAuth(req);
+  let items;
+  if (u.role === 'Admin' || u.role === 'Affairs') items = store.studentParents;
+  else if (u.role === 'Teacher') {
+    const sids = studentIdsFor(u);
+    items = store.studentParents.filter((l) => sids.includes(l.studentId));
+  } else if (u.role === 'Student') items = store.studentParents.filter((l) => l.studentId === u.linkedId);
+  else if (u.role === 'Parent') items = store.studentParents.filter((l) => l.parentId === u.linkedId);
+  else items = [];
+  return scopedList(items, q);
+});
 route('POST', '/api/student-parents', (req, q, p, b) => { requireRole(req, 'Admin'); return linkParent(b); });
 route('DELETE', '/api/student-parents/:id', (req, q, p) => { requireRole(req, 'Admin'); return deleteHandler(store.studentParents, 'Parent link')(req, q, p.id); });
 
-// Teachers
-route('GET', '/api/teachers', (req) => { requireAuth(req); return listHandler(store.teachers)(req, {}); });
-route('GET', '/api/teachers/:id', (req, q, p) => { requireAuth(req); return ok(getByIdOr404(store.teachers, p.id, 'Teacher')); });
+// Teachers — scoped: Admin full; Affairs basic (id, name, email, subjects,
+// status — no phone/address); Teacher self only; Student/Parent only teachers
+// of own/linked classes (name + subjects).
+function teacherVisibleIds(user) {
+  if (user.role === 'Admin' || user.role === 'Affairs') return null;
+  if (user.role === 'Teacher') return [user.linkedId];
+  const cids = classIdsFor(user);
+  return [...new Set(store.assignments.filter((a) => cids.includes(a.classId) && a.isActive).map((a) => a.teacherId))];
+}
+function teacherProjection(user, t) {
+  if (user.role === 'Affairs') return teacherBasic(t);
+  if (user.role === 'Student' || user.role === 'Parent') return teacherNameSubjects(t);
+  return t;
+}
+route('GET', '/api/teachers', (req, q) => {
+  const u = requireAuth(req);
+  const ids = teacherVisibleIds(u);
+  const items = ids === null ? store.teachers : store.teachers.filter((t) => ids.includes(t.id));
+  const result = scopedList(items, q);
+  result.data = result.data.map((t) => teacherProjection(u, t));
+  return result;
+});
+route('GET', '/api/teachers/:id', (req, q, p) => {
+  const u = requireAuth(req);
+  const t = getByIdOr404(store.teachers, p.id, 'Teacher');
+  requireVisible(teacherVisibleIds(u), t.id, 'Teacher');
+  return ok(teacherProjection(u, t));
+});
 route('POST', '/api/teachers', (req, q, p, b) => { requireRole(req, 'Admin'); return createTeacher(b); });
 route('PUT', '/api/teachers/:id', (req, q, p, b) => { requireRole(req, 'Admin'); return updateTeacher(p.id, b); });
 route('DELETE', '/api/teachers/:id', (req, q, p) => { requireRole(req, 'Admin'); return deleteHandler(store.teachers, 'Teacher', (t) => {
   if (store.assignments.some((a) => a.teacherId === t.id && a.isActive)) bad('BUSINESS_RULE', 'This teacher has active assignments. Deactivate the teacher instead of deleting.');
 })(req, q, p.id); });
 
-// Classes
-route('GET', '/api/classes', (req, q) => { requireAuth(req); return listHandler(store.classes)(req, q); });
-route('GET', '/api/classes/:id', (req, q, p) => { requireAuth(req); return ok(getByIdOr404(store.classes, p.id, 'Class')); });
+// Classes — scoped: Admin/Affairs full list (Affairs read-only, needed for the
+// create-student form); Teacher assigned classes only; Student own class;
+// Parent linked children's classes.
+route('GET', '/api/classes', (req, q) => {
+  const u = requireAuth(req);
+  const cids = classIdsFor(u);
+  const items = cids === null ? store.classes : store.classes.filter((c) => cids.includes(c.id));
+  return scopedList(items, q);
+});
+route('GET', '/api/classes/:id', (req, q, p) => {
+  const u = requireAuth(req);
+  const c = getByIdOr404(store.classes, p.id, 'Class');
+  requireVisible(classIdsFor(u), c.id, 'Class');
+  return ok(c);
+});
 route('POST', '/api/classes', (req, q, p, b) => { requireRole(req, 'Admin'); return createClass(b); });
 route('PUT', '/api/classes/:id', (req, q, p, b) => { requireRole(req, 'Admin'); return updateClass(p.id, b); });
 route('DELETE', '/api/classes/:id', (req, q, p) => { requireRole(req, 'Admin'); return deleteHandler(store.classes, 'Class', (c) => {
   if (store.enrollments.some((e) => e.classId === c.id)) bad('BUSINESS_RULE', 'This class has enrollments and cannot be deleted.');
 })(req, q, p.id); });
 
-// Enrollments
-route('GET', '/api/enrollments', (req, q) => { requireAuth(req); return listHandler(store.enrollments)(req, q); });
+// Enrollments — scoped like students (Admin/Affairs all; Teacher assigned
+// classes; Student own; Parent linked children).
+route('GET', '/api/enrollments', (req, q) => {
+  const u = requireAuth(req);
+  const eids = enrollmentIdsFor(u);
+  const items = eids === null ? store.enrollments : store.enrollments.filter((e) => eids.includes(e.id));
+  return scopedList(items, q);
+});
 route('POST', '/api/enrollments', (req, q, p, b) => { requireRole(req, 'Admin', 'Affairs'); return createEnrollment(b); });
 route('POST', '/api/enrollments/:id/transfer', (req, q, p, b) => { requireRole(req, 'Admin'); return transferEnrollment(p.id, b); });
 route('DELETE', '/api/enrollments/:id', (req, q, p) => { requireRole(req, 'Admin'); return deleteHandler(store.enrollments, 'Enrollment', (e) => {
   if (store.attendance.some((a) => a.studentEnrollmentId === e.id) || store.grades.some((g) => g.studentEnrollmentId === e.id)) bad('BUSINESS_RULE', 'This enrollment has attendance or grades history and cannot be deleted.');
 })(req, q, p.id); });
 
-// Assignments
-route('GET', '/api/assignments', (req, q) => { requireAuth(req); return listHandler(store.assignments)(req, q); });
+// Assignments — scoped: Admin all; Affairs 403 (teaching assignments are
+// off-limits for Affairs); Teacher own; Student/Parent own classes.
+route('GET', '/api/assignments', (req, q) => {
+  const u = requireAuth(req);
+  if (u.role === 'Affairs') bad('FORBIDDEN', 'Student Affairs cannot view teaching assignments.', 403);
+  let items;
+  if (u.role === 'Admin') items = store.assignments;
+  else if (u.role === 'Teacher') items = store.assignments.filter((a) => a.teacherId === u.linkedId);
+  else {
+    const cids = classIdsFor(u);
+    items = store.assignments.filter((a) => cids.includes(a.classId));
+  }
+  return scopedList(items, q);
+});
 route('POST', '/api/assignments', (req, q, p, b) => { requireRole(req, 'Admin'); return createAssignment(b); });
 route('PUT', '/api/assignments/:id', (req, q, p, b) => { requireRole(req, 'Admin'); return updateAssignment(p.id, b); });
 route('DELETE', '/api/assignments/:id', (req, q, p) => { requireRole(req, 'Admin'); return deleteHandler(store.assignments, 'Assignment')(req, q, p.id); });
 
-// Attendance
-route('GET', '/api/attendance', (req, q) => { requireAuth(req); return listHandler(store.attendance)(req, q); });
+// Attendance — scoped: Admin all; Teacher assigned classes; Student own;
+// Parent linked children; Affairs 403 (attendance is not an Affairs task).
+route('GET', '/api/attendance', (req, q) => {
+  const u = requireAuth(req);
+  if (u.role === 'Affairs') bad('FORBIDDEN', 'Student Affairs cannot view attendance records.', 403);
+  const eids = enrollmentIdsFor(u);
+  const items = eids === null ? store.attendance : store.attendance.filter((a) => eids.includes(a.studentEnrollmentId));
+  return scopedList(items, q);
+});
 route('POST', '/api/attendance', (req, q, p, b) => { requireRole(req, 'Admin', 'Teacher'); return createAttendance(req, b); });
 route('PUT', '/api/attendance/:id', (req, q, p, b) => { requireRole(req, 'Admin', 'Teacher'); return updateAttendance(req, p.id, b); });
 
-// Assessments & grades
-route('GET', '/api/assessments', (req, q) => { requireAuth(req); return listHandler(store.assessments)(req, q); });
+// Assessments & grades — assessments scoped by visible classes (Admin/Affairs
+// all; Teacher assigned; Student/Parent own classes); grades scoped like
+// students; Affairs may list grades only when CanAddGrades is granted.
+route('GET', '/api/assessments', (req, q) => {
+  const u = requireAuth(req);
+  const cids = classIdsFor(u);
+  const items = cids === null ? store.assessments : store.assessments.filter((a) => cids.includes(a.classId));
+  return scopedList(items, q);
+});
 route('POST', '/api/assessments', (req, q, p, b) => { requireRole(req, 'Admin', 'Teacher'); return createAssessment(req, b); });
-route('GET', '/api/grades', (req, q) => { requireAuth(req); return listHandler(store.grades)(req, q); });
-route('POST', '/api/grades', (req, q, p, b) => { requireRole(req, 'Admin', 'Teacher'); return createGrade(req, b); });
+route('GET', '/api/grades', (req, q) => {
+  const u = requireAuth(req);
+  if (u.role === 'Affairs') requireAffairsFlag(u, 'CanAddGrades');
+  const eids = enrollmentIdsFor(u);
+  const items = eids === null ? store.grades : store.grades.filter((g) => eids.includes(g.studentEnrollmentId));
+  return scopedList(items, q);
+});
+route('POST', '/api/grades', (req, q, p, b) => {
+  const u = requireRole(req, 'Admin', 'Teacher', 'Affairs');
+  requireAffairsFlag(u, 'CanAddGrades');
+  return createGrade(req, b);
+});
 
-// Timetable
-route('GET', '/api/timetable', (req, q) => { requireAuth(req); return listHandler(store.timetable)(req, q); });
+// Timetable — scoped: Admin all; Teacher own entries; Student own class;
+// Parent linked children's classes; Affairs 403.
+route('GET', '/api/timetable', (req, q) => {
+  const u = requireAuth(req);
+  if (u.role === 'Affairs') bad('FORBIDDEN', 'Student Affairs cannot view the timetable.', 403);
+  let items;
+  if (u.role === 'Admin') items = store.timetable;
+  else if (u.role === 'Teacher') items = store.timetable.filter((t) => t.teacherId === u.linkedId);
+  else {
+    const cids = classIdsFor(u);
+    items = store.timetable.filter((t) => cids.includes(t.classId));
+  }
+  return scopedList(items, q);
+});
 route('POST', '/api/timetable', (req, q, p, b) => { requireRole(req, 'Admin'); return createTimetable(b); });
 route('PUT', '/api/timetable/:id', (req, q, p, b) => { requireRole(req, 'Admin'); return updateTimetable(p.id, b); });
 route('DELETE', '/api/timetable/:id', (req, q, p) => { requireRole(req, 'Admin'); return deleteHandler(store.timetable, 'Timetable entry')(req, q, p.id); });
@@ -845,8 +1268,14 @@ route('GET', '/api/dashboards/teacher', (req) => { const u = requireRole(req, 'T
 route('GET', '/api/dashboards/student', (req) => { const u = requireRole(req, 'Student', 'Admin'); return dashboardStudent(u); });
 route('GET', '/api/dashboards/parent', (req) => { const u = requireRole(req, 'Parent', 'Admin'); return dashboardParent(u); });
 route('GET', '/api/dashboards/affairs', (req) => { requireRole(req, 'Affairs', 'Admin'); return dashboardAffairs(); });
-route('GET', '/api/reports/attendance', (req) => { requireRole(req, 'Admin', 'Teacher'); return reportAttendance(); });
-route('GET', '/api/reports/grades', (req) => { requireRole(req, 'Admin', 'Teacher'); return reportGrades(); });
+route('GET', '/api/reports/attendance', (req) => {
+  const u = requireRole(req, 'Admin', 'Teacher');
+  return reportAttendance(u.role === 'Teacher' ? teacherClassIds(u) : null);
+});
+route('GET', '/api/reports/grades', (req) => {
+  const u = requireRole(req, 'Admin', 'Teacher');
+  return reportGrades(u.role === 'Teacher' ? teacherClassIds(u) : null);
+});
 
 // ---------------------------------------------------------------- server
 const server = http.createServer(async (req, res) => {
@@ -857,7 +1286,10 @@ const server = http.createServer(async (req, res) => {
     if (!matched) { send(res, 404, fail('NOT_FOUND', 'Route not found: ' + req.method + ' ' + url.pathname)); return; }
     const body = (req.method === 'POST' || req.method === 'PUT') ? await readBody(req) : {};
     const result = matched.handler(req, Object.fromEntries(url.searchParams.entries()), matched.params, body);
-    send(res, 200, result);
+    // Handlers may set __status (e.g. 201 on create); default is 200.
+    const status = result && result.__status ? result.__status : 200;
+    if (result && result.__status) delete result.__status;
+    send(res, status, result);
   } catch (e) {
     if (e instanceof ApiError) send(res, e.status, fail(e.code, e.message));
     else { console.error(e); send(res, 500, fail('SERVER_ERROR', 'Unexpected server error.')); }

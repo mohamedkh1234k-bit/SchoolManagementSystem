@@ -71,9 +71,19 @@
     return this.mode === 'live';
   };
 
-  ApiClient.prototype.request = async function (method, path, body) {
+  // A 403 means "logged in but not allowed here": show the Access Denied page
+  // (app.js sets window.__smsForbidden). Calls that expect a possible 403
+  // (loadAll's per-role fetches, the Affairs flags lookup) pass
+  // { quiet403: true } so they can handle it themselves instead.
+  function notifyForbidden() {
+    if (typeof global.__smsForbidden === 'function') {
+      try { global.__smsForbidden(); } catch (e) { /* ignore */ }
+    }
+  }
+
+  ApiClient.prototype.request = async function (method, path, body, opts) {
     await this.checkLive();
-    if (this.mode === 'demo') return this.demoRequest(method, path, body);
+    if (this.mode === 'demo') return this.demoRequest(method, path, body, opts);
     const url = this.baseUrl + '/' + path.replace(/^\/+/, '');
     let res;
     try {
@@ -88,21 +98,23 @@
     } catch (e) {
       // Backend went away mid-session: switch to demo mode and retry there.
       this.mode = 'demo';
-      return this.demoRequest(method, path, body);
+      return this.demoRequest(method, path, body, opts);
     }
     let payload = null;
     try { payload = await res.json(); } catch (e) { payload = null; }
     if (!res.ok || (payload && payload.isSuccess === false)) {
+      if (res.status === 403 && !(opts && opts.quiet403)) notifyForbidden();
       const err = (payload && payload.error) || {};
       throw ApiError(res.status, err.code || 'REQUEST_FAILED', err.message || ('Request failed (' + res.status + ')'));
     }
     return payload ? payload.data : null;
   };
 
-  ApiClient.prototype.demoRequest = async function (method, path, body) {
+  ApiClient.prototype.demoRequest = async function (method, path, body, opts) {
     try {
       return await global.DemoStore.request(method, path, body, this.user);
     } catch (e) {
+      if (e.status === 403 && !(opts && opts.quiet403)) notifyForbidden();
       throw ApiError(e.status || 400, e.code || 'DEMO_ERROR', e.message);
     }
   };
@@ -126,19 +138,20 @@
   };
   ApiClient.prototype.logout = function () { this.clearSession(); };
 
-  // --- generic helpers
-  ApiClient.prototype.list = function (resource, query) {
+  // --- generic helpers (opts is passed through to request; { quiet403: true }
+  // suppresses the Access Denied navigation for calls that expect a 403)
+  ApiClient.prototype.list = function (resource, query, opts) {
     let p = resource;
     if (query) {
       const qs = new URLSearchParams(query).toString();
       if (qs) p += '?' + qs;
     }
-    return this.request('GET', p);
+    return this.request('GET', p, undefined, opts);
   };
-  ApiClient.prototype.get = function (resource, id) { return this.request('GET', resource + '/' + id); };
-  ApiClient.prototype.create = function (resource, body) { return this.request('POST', resource, body); };
-  ApiClient.prototype.update = function (resource, id, body) { return this.request('PUT', resource + '/' + id, body); };
-  ApiClient.prototype.remove = function (resource, id) { return this.request('DELETE', resource + '/' + id); };
+  ApiClient.prototype.get = function (resource, id, opts) { return this.request('GET', resource + '/' + id, undefined, opts); };
+  ApiClient.prototype.create = function (resource, body, opts) { return this.request('POST', resource, body, opts); };
+  ApiClient.prototype.update = function (resource, id, body, opts) { return this.request('PUT', resource + '/' + id, body, opts); };
+  ApiClient.prototype.remove = function (resource, id, opts) { return this.request('DELETE', resource + '/' + id, undefined, opts); };
 
   // --- resource shortcuts (same names as the API)
   const R = ['academic-years', 'stages', 'grade-levels', 'subjects', 'grade-subjects',
@@ -146,11 +159,11 @@
     'assignments', 'attendance', 'assessments', 'grades', 'timetable', 'announcements'];
   R.forEach(function (r) {
     const camel = r.replace(/-([a-z])/g, function (_, c) { return c.toUpperCase(); });
-    ApiClient.prototype['list' + camel[0].toUpperCase() + camel.slice(1)] = function (q) { return this.list(r, q); };
-    ApiClient.prototype['get' + camel[0].toUpperCase() + camel.slice(1)] = function (id) { return this.get(r, id); };
-    ApiClient.prototype['create' + camel[0].toUpperCase() + camel.slice(1)] = function (body) { return this.create(r, body); };
-    ApiClient.prototype['update' + camel[0].toUpperCase() + camel.slice(1)] = function (id, body) { return this.update(r, id, body); };
-    ApiClient.prototype['delete' + camel[0].toUpperCase() + camel.slice(1)] = function (id) { return this.remove(r, id); };
+    ApiClient.prototype['list' + camel[0].toUpperCase() + camel.slice(1)] = function (q, opts) { return this.list(r, q, opts); };
+    ApiClient.prototype['get' + camel[0].toUpperCase() + camel.slice(1)] = function (id, opts) { return this.get(r, id, opts); };
+    ApiClient.prototype['create' + camel[0].toUpperCase() + camel.slice(1)] = function (body, opts) { return this.create(r, body, opts); };
+    ApiClient.prototype['update' + camel[0].toUpperCase() + camel.slice(1)] = function (id, body, opts) { return this.update(r, id, body, opts); };
+    ApiClient.prototype['delete' + camel[0].toUpperCase() + camel.slice(1)] = function (id, opts) { return this.remove(r, id, opts); };
   });
 
   // --- special actions
@@ -161,6 +174,19 @@
   ApiClient.prototype.dashboard = function (kind) { return this.request('GET', 'dashboards/' + kind); };
   ApiClient.prototype.reportAttendance = function () { return this.request('GET', 'reports/attendance'); };
   ApiClient.prototype.reportGrades = function () { return this.request('GET', 'reports/grades'); };
+
+  // --- user accounts & access (spec contract; no public self-registration —
+  // register is an operator-only action, Admin or Affairs within its flags)
+  ApiClient.prototype.registerUser = function (body) { return this.request('POST', 'auth/register', body); };
+  ApiClient.prototype.listUsers = function (opts) { return this.request('GET', 'auth/users', undefined, opts); };
+  ApiClient.prototype.activateUser = function (id) { return this.request('POST', 'auth/users/' + id + '/activate', {}); };
+  ApiClient.prototype.deactivateUser = function (id) { return this.request('POST', 'auth/users/' + id + '/deactivate', {}); };
+  ApiClient.prototype.resetUserPassword = function (id) { return this.request('POST', 'auth/users/' + id + '/reset-password', {}); };
+  ApiClient.prototype.getAffairsPermissions = function (userId, opts) { return this.request('GET', 'admin/affairs-permissions/' + userId, undefined, opts); };
+  ApiClient.prototype.updateAffairsPermissions = function (userId, flags) { return this.request('PUT', 'admin/affairs-permissions/' + userId, flags); };
+  ApiClient.prototype.changePassword = function (body) { return this.request('POST', 'auth/change-password', body); };
+  ApiClient.prototype.forgotPassword = function (email) { return this.request('POST', 'auth/forgot-password', { email: email }); };
+  ApiClient.prototype.resetPassword = function (token, newPassword) { return this.request('POST', 'auth/reset-password', { token: token, newPassword: newPassword }); };
 
   global.api = new ApiClient();
   global.ApiClient = ApiClient;

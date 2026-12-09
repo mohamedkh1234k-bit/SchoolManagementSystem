@@ -67,6 +67,10 @@ public interface IParentService
     Task<Result> LinkToStudentAsync(LinkParentDto dto, CancellationToken ct = default);
     Task<Result> UnlinkFromStudentAsync(int studentId, int parentId, CancellationToken ct = default);
     Task<Result<List<StudentResponse>>> GetChildrenAsync(int parentId, CancellationToken ct = default);
+    Task<Result<List<StudentParentResponse>>> GetLinksAsync(CancellationToken ct = default);
+    Task<Result<StudentParentResponse>> GetLinkByIdAsync(int id, CancellationToken ct = default);
+    Task<Result<StudentParentResponse>> CreateLinkAsync(LinkParentDto dto, CancellationToken ct = default);
+    Task<Result> DeleteLinkAsync(int id, CancellationToken ct = default);
 }
 
 public interface ITeacherService
@@ -108,6 +112,7 @@ public interface IAssignmentService
 
 public interface IAttendanceService
 {
+    Task<Result<List<AttendanceResponse>>> GetAllAsync(DateTime? date = null, CancellationToken ct = default);
     Task<Result<List<AttendanceResponse>>> GetByClassAsync(int classId, DateTime date, CancellationToken ct = default);
     Task<Result<List<AttendanceResponse>>> GetByStudentAsync(int studentId, CancellationToken ct = default);
     Task<Result<AttendanceResponse>> RecordAsync(AttendanceCreateDto dto, CancellationToken ct = default);
@@ -124,6 +129,7 @@ public interface IAssessmentService
 
 public interface IGradeService
 {
+    Task<Result<List<GradeResponse>>> GetAllAsync(CancellationToken ct = default);
     Task<Result<List<GradeResponse>>> GetByAssessmentAsync(int assessmentId, CancellationToken ct = default);
     Task<Result<List<GradeResponse>>> GetByStudentAsync(int studentId, CancellationToken ct = default);
     Task<Result<GradeResponse>> RecordAsync(GradeCreateDto dto, CancellationToken ct = default);
@@ -132,6 +138,7 @@ public interface IGradeService
 
 public interface ITimetableService
 {
+    Task<Result<List<TimetableResponse>>> GetAllAsync(CancellationToken ct = default);
     Task<Result<List<TimetableResponse>>> GetByClassAsync(int classId, CancellationToken ct = default);
     Task<Result<List<TimetableResponse>>> GetByTeacherAsync(int teacherId, CancellationToken ct = default);
     Task<Result<TimetableResponse>> CreateAsync(TimetableCreateDto dto, CancellationToken ct = default);
@@ -148,8 +155,22 @@ public interface IAnnouncementService
 public interface IAuthService
 {
     Task<Result<LoginResponse>> LoginAsync(LoginRequest request, CancellationToken ct = default);
-    Task<Result<UserResponse>> RegisterAsync(RegisterRequest request, CancellationToken ct = default);
+    Task<Result<RegisterResponse>> RegisterAsync(RegisterRequest request, CancellationToken ct = default);
     Task<Result<List<UserResponse>>> GetUsersAsync(CancellationToken ct = default);
+    Task<Result<UserResponse>> SetUserActiveAsync(int id, bool isActive, CancellationToken ct = default);
+    Task<Result<ResetPasswordResponse>> ResetUserPasswordAsync(int id, CancellationToken ct = default);
+    Task<Result> DeleteUserAsync(int id, CancellationToken ct = default);
+    Task<Result> ChangePasswordAsync(ChangePasswordRequest request, CancellationToken ct = default);
+    Task<Result> ForgotPasswordAsync(ForgotPasswordRequest request, CancellationToken ct = default);
+    Task<Result> ResetPasswordAsync(ResetPasswordRequest request, CancellationToken ct = default);
+    Task<Result<AffairsPermissionsDto>> GetAffairsPermissionsAsync(int userId, CancellationToken ct = default);
+    Task<Result<AffairsPermissionsDto>> UpdateAffairsPermissionsAsync(int userId, AffairsPermissionsUpdateDto dto, CancellationToken ct = default);
+}
+
+public interface IReportService
+{
+    Task<Result<List<AttendanceReportRowDto>>> GetAttendanceReportAsync(CancellationToken ct = default);
+    Task<Result<List<GradesReportRowDto>>> GetGradesReportAsync(CancellationToken ct = default);
 }
 
 public interface IDashboardService

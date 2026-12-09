@@ -101,3 +101,29 @@ public sealed class AnnouncementResponse
     public int? AcademicYearId { get; set; }
     public DateTime CreatedAt { get; set; }
 }
+
+/// <summary>One row of GET /api/reports/attendance: attendance totals for one class.
+/// AttendanceRate is null when the class has no attendance records yet.</summary>
+public sealed class AttendanceReportRowDto
+{
+    public int ClassId { get; set; }
+    public string ClassName { get; set; } = string.Empty;
+    public int TotalRecords { get; set; }
+    public int Present { get; set; }
+    public int Absent { get; set; }
+    public int Late { get; set; }
+    public int Excused { get; set; }
+    public double? AttendanceRate { get; set; }
+}
+
+/// <summary>One row of GET /api/reports/grades: grade totals for one subject.
+/// AverageScore is null when the subject has no grades yet; MaxScore is null
+/// when the subject has no assessments yet.</summary>
+public sealed class GradesReportRowDto
+{
+    public int SubjectId { get; set; }
+    public string SubjectName { get; set; } = string.Empty;
+    public int GradesCount { get; set; }
+    public double? AverageScore { get; set; }
+    public decimal? MaxScore { get; set; }
+}

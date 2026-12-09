@@ -47,15 +47,19 @@
     }
     return {
       users: [
-        { id: 1, email: 'admin@school.local', password: 'Admin123!', role: 'Admin', fullName: 'School Admin', linkedId: null },
-        { id: 2, email: 'ahmed@school.local', password: 'Teacher123!', role: 'Teacher', fullName: 'Ahmed Hassan', linkedId: 1 },
-        { id: 3, email: 'sara@school.local', password: 'Teacher123!', role: 'Teacher', fullName: 'Sara Ali', linkedId: 2 },
-        { id: 4, email: 'omar@school.local', password: 'Teacher123!', role: 'Teacher', fullName: 'Omar Khaled', linkedId: 3 },
-        { id: 5, email: 'student1@school.local', password: 'Student123!', role: 'Student', fullName: 'Adam Mohamed', linkedId: 1 },
-        { id: 6, email: 'parent1@school.local', password: 'Parent123!', role: 'Parent', fullName: 'Mohamed Ali', linkedId: 1 },
-        { id: 7, email: 'parent2@school.local', password: 'Parent123!', role: 'Parent', fullName: 'Hala Mostafa', linkedId: 2 },
-        { id: 8, email: 'affairs@school.local', password: 'Affairs123!', role: 'Affairs', fullName: 'Student Affairs', linkedId: null },
+        { id: 1, email: 'admin@school.local', password: 'Admin123!', role: 'Admin', fullName: 'School Admin', linkedId: null, isActive: true, createdAt: '2025-08-20' },
+        { id: 2, email: 'ahmed@school.local', password: 'Teacher123!', role: 'Teacher', fullName: 'Ahmed Hassan', linkedId: 1, isActive: true, createdAt: '2025-08-20' },
+        { id: 3, email: 'sara@school.local', password: 'Teacher123!', role: 'Teacher', fullName: 'Sara Ali', linkedId: 2, isActive: true, createdAt: '2025-08-20' },
+        { id: 4, email: 'omar@school.local', password: 'Teacher123!', role: 'Teacher', fullName: 'Omar Khaled', linkedId: 3, isActive: true, createdAt: '2025-08-20' },
+        { id: 5, email: 'student1@school.local', password: 'Student123!', role: 'Student', fullName: 'Adam Mohamed', linkedId: 1, isActive: true, createdAt: '2025-08-20' },
+        { id: 6, email: 'parent1@school.local', password: 'Parent123!', role: 'Parent', fullName: 'Mohamed Ali', linkedId: 1, isActive: true, createdAt: '2025-08-20' },
+        { id: 7, email: 'parent2@school.local', password: 'Parent123!', role: 'Parent', fullName: 'Hala Mostafa', linkedId: 2, isActive: true, createdAt: '2025-08-20' },
+        { id: 8, email: 'affairs@school.local', password: 'Affairs123!', role: 'Affairs', fullName: 'Student Affairs', linkedId: null, isActive: true, createdAt: '2025-08-20' },
       ],
+      // Affairs permission flags, keyed by user id (defaults = contract defaults).
+      affairsPermissions: { 8: Object.assign({}, DEFAULT_AFFAIRS_FLAGS) },
+      // Forgot-password tokens: token -> { userId, expiresAt } (1h expiry).
+      passwordResets: {},
       academicYears: [
         { id: 1, name: '2025-2026', startDate: '2025-09-01', endDate: '2026-06-30', status: 'Active' },
         { id: 2, name: '2026-2027', startDate: '2026-09-01', endDate: '2027-06-30', status: 'Planned' },
@@ -175,6 +179,106 @@
   }
   function bad(code, message, status) { throw ApiError(status || 400, code, message); }
 
+  // ---------------------------------------------------------------- affairs flags & scoping helpers
+  const DEFAULT_AFFAIRS_FLAGS = {
+    CanCreateStudentAccount: true, CanCreateTeacherAccount: true, CanCreateParentAccount: true,
+    CanCreateAffairsAccount: false, CanResetPassword: true, CanActivateDeactivate: true,
+    CanAddGrades: false, CanEditStudents: false, CanDeleteStudents: false, CanDeleteAccounts: false,
+  };
+  function affairsFlagsFor(userId) { return Object.assign({}, DEFAULT_AFFAIRS_FLAGS, (store.affairsPermissions || {})[userId] || {}); }
+  function genTempPassword() {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
+    let s = '';
+    for (let i = 0; i < 8; i++) s += chars[Math.floor(Math.random() * chars.length)];
+    return s + '!';
+  }
+  function genToken() { return 'rst-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10); }
+  // "Permitted basic info": phone number and address are hidden.
+  function stripContact(rec) { const c = Object.assign({}, rec); c.phoneNumber = ''; c.address = ''; return c; }
+  // Student ids the signed-in user is allowed to see (null = all).
+  function myStudentIds(user) {
+    if (user.role === 'Student') return [user.linkedId];
+    if (user.role === 'Parent') return store.studentParents.filter((l) => l.parentId === user.linkedId).map((l) => l.studentId);
+    if (user.role === 'Teacher') {
+      const clsIds = [...new Set(store.assignments.filter((a) => a.teacherId === user.linkedId && a.isActive).map((a) => a.classId))];
+      return store.enrollments.filter((e) => clsIds.includes(e.classId) && e.status === 'Active').map((e) => e.studentId);
+    }
+    return null;
+  }
+  function myClassIds(user) {
+    if (user.role === 'Teacher') return [...new Set(store.assignments.filter((a) => a.teacherId === user.linkedId && a.isActive).map((a) => a.classId))];
+    if (user.role === 'Student') { const e = store.enrollments.find((x) => x.studentId === user.linkedId && x.status === 'Active'); return e ? [e.classId] : []; }
+    if (user.role === 'Parent') { const kids = myStudentIds(user); return [...new Set(store.enrollments.filter((x) => kids.includes(x.studentId) && x.status === 'Active').map((x) => x.classId))]; }
+    return null;
+  }
+  function myEnrollmentIds(user) {
+    if (user.role === 'Student') return store.enrollments.filter((e) => e.studentId === user.linkedId).map((e) => e.id);
+    if (user.role === 'Parent') { const kids = myStudentIds(user); return store.enrollments.filter((e) => kids.includes(e.studentId)).map((e) => e.id); }
+    if (user.role === 'Teacher') { const cls = myClassIds(user); return store.enrollments.filter((e) => cls.includes(e.classId)).map((e) => e.id); }
+    return null;
+  }
+  // Role-scoped read: Student sees only their own record, Parent only linked
+  // children, Teacher only students of assigned classes, Affairs only
+  // permitted basic info (parents' phone/address hidden from Affairs and
+  // from Students/Parents who are not linked).
+  function scopeList(resource, items, user) {
+    if (user.role === 'Admin') return items;
+    if (resource === 'students') {
+      if (user.role === 'Student' || user.role === 'Parent' || user.role === 'Teacher') { const ids = myStudentIds(user); return items.filter((s) => ids.includes(s.id)); }
+      if (user.role === 'Affairs') return items.map((s) => stripContact(s));
+    }
+    if (resource === 'parents') {
+      if (user.role === 'Affairs' || user.role === 'Teacher') return items.map((p) => stripContact(p));
+      if (user.role === 'Student') { const pids = store.studentParents.filter((l) => l.studentId === user.linkedId).map((l) => l.parentId); return items.filter((p) => pids.includes(p.id)); }
+      if (user.role === 'Parent') { const kids = myStudentIds(user); const pids = store.studentParents.filter((l) => kids.includes(l.studentId)).map((l) => l.parentId); return items.filter((p) => pids.includes(p.id)); }
+    }
+    if (resource === 'student-parents') {
+      if (user.role === 'Student') return items.filter((l) => l.studentId === user.linkedId);
+      if (user.role === 'Parent') return items.filter((l) => l.parentId === user.linkedId);
+      if (user.role === 'Teacher') { const ids = myStudentIds(user); return items.filter((l) => ids.includes(l.studentId)); }
+    }
+    if (resource === 'teachers') {
+      if (user.role === 'Student' || user.role === 'Parent') {
+        const cls = myClassIds(user);
+        const tids = new Set(store.assignments.filter((a) => cls.includes(a.classId) && a.isActive).map((a) => a.teacherId));
+        return items.filter((t) => tids.has(t.id)).map((t) => stripContact(t));
+      }
+      if (user.role === 'Affairs') return items.map((t) => stripContact(t));
+      if (user.role === 'Teacher') return items.map((t) => (t.id === user.linkedId ? t : stripContact(t)));
+    }
+    if (resource === 'enrollments') {
+      if (user.role === 'Student') return items.filter((e) => e.studentId === user.linkedId);
+      if (user.role === 'Parent') { const ids = myStudentIds(user); return items.filter((e) => ids.includes(e.studentId)); }
+      if (user.role === 'Teacher') { const cls = myClassIds(user); return items.filter((e) => cls.includes(e.classId)); }
+    }
+    if (resource === 'assignments') {
+      if (user.role === 'Affairs') bad('FORBIDDEN', 'Student Affairs cannot view teaching assignments.', 403);
+      if (user.role === 'Teacher') return items.filter((a) => a.teacherId === user.linkedId);
+      if (user.role === 'Student' || user.role === 'Parent') { const cls = myClassIds(user); return items.filter((a) => cls.includes(a.classId)); }
+    }
+    if (resource === 'attendance') {
+      if (user.role === 'Affairs') bad('FORBIDDEN', 'Student Affairs cannot view attendance records.', 403);
+      const eids = myEnrollmentIds(user);
+      if (eids) return items.filter((a) => eids.includes(a.studentEnrollmentId));
+    }
+    if (resource === 'grades') {
+      // Affairs may list grades only when the Admin granted CanAddGrades
+      // (same rule as demo-api and the backend); otherwise 403.
+      if (user.role === 'Affairs' && !affairsFlagsFor(user.id).CanAddGrades) bad('FORBIDDEN', 'Student Affairs cannot view grades.', 403);
+      const eids = myEnrollmentIds(user);
+      if (eids) return items.filter((g) => eids.includes(g.studentEnrollmentId));
+    }
+    if (resource === 'assessments') {
+      if (user.role === 'Teacher' || user.role === 'Student' || user.role === 'Parent') { const cls = myClassIds(user); return items.filter((a) => cls.includes(a.classId)); }
+    }
+    if (resource === 'timetable') {
+      if (user.role === 'Affairs') bad('FORBIDDEN', 'Student Affairs cannot view the timetable.', 403);
+      if (user.role === 'Teacher') return items.filter((t) => t.teacherId === user.linkedId);
+      if (user.role === 'Student' || user.role === 'Parent') { const cls = myClassIds(user); return items.filter((t) => cls.includes(t.classId)); }
+    }
+    return items;
+  }
+
   // ---------------------------------------------------------------- store
   const KEY = 'sms_demo_v1';
   let store;
@@ -183,6 +287,14 @@
     store = raw ? JSON.parse(raw) : buildSeed();
     if (!store || !store.students) store = buildSeed();
   } catch (e) { store = buildSeed(); }
+  // Migrate older saved stores (from before the accounts work): every user
+  // gets isActive + createdAt, and the flags/token maps always exist.
+  if (!store.affairsPermissions) store.affairsPermissions = {};
+  if (!store.passwordResets) store.passwordResets = {};
+  store.users.forEach(function (u) {
+    if (u.isActive === undefined) u.isActive = true;
+    if (!u.createdAt) u.createdAt = '2025-08-20';
+  });
   function save() { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) { /* storage full — ignore */ } }
   function nextId(list) { return list.reduce((m, x) => Math.max(m, x.id), 0) + 1; }
   function find(list, id) { return list.find((x) => x.id === Number(id)); }
@@ -230,7 +342,125 @@
     if (resource === 'auth' && seg[1] === 'login' && method === 'POST') {
       const u = store.users.find((x) => x.email === String(body.email || '').toLowerCase() && x.password === body.password);
       if (!u) bad('INVALID_CREDENTIALS', 'Wrong email or password.', 401);
-      return { token: 'demo-' + u.id + '-' + Date.now(), user: { email: u.email, role: u.role, fullName: u.fullName, linkedId: u.linkedId } };
+      if (u.isActive === false) bad('FORBIDDEN', 'This account is deactivated. Contact the Admin.', 403);
+      return { token: 'demo-' + u.id + '-' + Date.now(), user: { id: u.id, email: u.email, role: u.role, fullName: u.fullName, linkedId: u.linkedId } };
+    }
+    // --- auth: user accounts (operator-only; there is NO public self-registration)
+    if (resource === 'auth' && seg[1] === 'register' && method === 'POST') {
+      needAuth();
+      const b = body || {};
+      if (!b.name || !b.email || !b.role) bad('VALIDATION', 'Name, email and role are required.');
+      if (!['Student', 'Teacher', 'Parent', 'Affairs', 'Admin'].includes(b.role)) bad('VALIDATION', 'Unknown role: ' + b.role);
+      if (user.role === 'Affairs') {
+        if (b.role === 'Admin' || b.role === 'Affairs') bad('FORBIDDEN', 'Only the Admin can create Admin and Affairs accounts.', 403);
+        const flag = { Student: 'CanCreateStudentAccount', Teacher: 'CanCreateTeacherAccount', Parent: 'CanCreateParentAccount' }[b.role];
+        if (!affairsFlagsFor(user.id)[flag]) bad('FORBIDDEN', 'The Admin has not allowed you to create ' + b.role + ' accounts.', 403);
+      } else needRole('Admin');
+      if (store.users.some((x) => x.email.toLowerCase() === String(b.email).toLowerCase())) bad('VALIDATION', 'An account with this email already exists.');
+      // Role-specific validation BEFORE anything is created.
+      if (b.role === 'Student' && (!b.dob || !b.gender)) bad('VALIDATION', 'Date of birth and gender are required for a student account.');
+      let enrollClass = null;
+      if (b.role === 'Student' && b.classId) {
+        enrollClass = getOr404(store.classes, b.classId, 'Class');
+        const count = store.enrollments.filter((e) => e.classId === enrollClass.id && e.status === 'Active').length;
+        if (count >= enrollClass.capacity) bad('BUSINESS_RULE', 'Class ' + enrollClass.name + ' is full (' + enrollClass.capacity + ' students).');
+      }
+      if (b.role === 'Parent' && (b.childIds || []).length) (b.childIds || []).forEach((cid) => getOr404(store.students, cid, 'Student'));
+      const tempPassword = b.password ? null : genTempPassword();
+      const nu = { id: nextId(store.users), email: String(b.email).toLowerCase(), password: b.password || tempPassword, role: b.role, fullName: b.name, linkedId: null, isActive: true, createdAt: new Date().toISOString().slice(0, 10), createdBy: user.id };
+      store.users.push(nu);
+      if (b.role === 'Student') {
+        const s = { id: nextId(store.students), fullName: b.name, dateOfBirth: b.dob, gender: b.gender, address: '', phoneNumber: '', isActive: true };
+        store.students.push(s); nu.linkedId = s.id;
+        if (enrollClass) store.enrollments.push({ id: nextId(store.enrollments), studentId: s.id, classId: enrollClass.id, academicYearId: enrollClass.academicYearId, enrollmentDate: new Date().toISOString().slice(0, 10), status: 'Active' });
+      } else if (b.role === 'Teacher') {
+        const t = { id: nextId(store.teachers), fullName: b.name, address: '', phoneNumber: '', hireDate: new Date().toISOString().slice(0, 10), isActive: true, subjects: (b.subjects || []).map(Number) };
+        store.teachers.push(t); nu.linkedId = t.id;
+      } else if (b.role === 'Parent') {
+        const p = { id: nextId(store.parents), fullName: b.name, phoneNumber: '', email: nu.email, address: '' };
+        store.parents.push(p); nu.linkedId = p.id;
+        (b.childIds || []).forEach((cid) => {
+          if (!store.studentParents.some((x) => x.studentId === Number(cid) && x.parentId === p.id))
+            store.studentParents.push({ id: nextId(store.studentParents), studentId: Number(cid), parentId: p.id, relationshipType: 'Guardian', isPrimaryContact: false, canReceiveNotifications: true });
+        });
+      }
+      save();
+      const out = { id: nu.id, name: nu.fullName, email: nu.email, role: nu.role };
+      if (tempPassword) out.tempPassword = tempPassword;
+      return out;
+    }
+    if (resource === 'auth' && seg[1] === 'users' && method === 'GET') {
+      needRole('Admin', 'Affairs');
+      return store.users.map((u) => ({ id: u.id, name: u.fullName, email: u.email, role: u.role, isActive: u.isActive !== false, createdAt: u.createdAt || null }));
+    }
+    if (resource === 'auth' && seg[1] === 'users' && (seg[3] === 'activate' || seg[3] === 'deactivate') && method === 'POST') {
+      needAuth();
+      if (user.role === 'Affairs') {
+        if (!affairsFlagsFor(user.id).CanActivateDeactivate) bad('FORBIDDEN', 'The Admin has not allowed you to activate or deactivate accounts.', 403);
+      } else needRole('Admin');
+      const target = getOr404(store.users, seg[2], 'User');
+      if (seg[3] === 'deactivate' && target.id === user.id) bad('BUSINESS_RULE', 'You cannot deactivate your own account.');
+      target.isActive = seg[3] === 'activate';
+      save();
+      return { id: target.id, name: target.fullName, email: target.email, role: target.role, isActive: target.isActive };
+    }
+    if (resource === 'auth' && seg[1] === 'users' && seg[3] === 'reset-password' && method === 'POST') {
+      needAuth();
+      if (user.role === 'Affairs') {
+        if (!affairsFlagsFor(user.id).CanResetPassword) bad('FORBIDDEN', 'The Admin has not allowed you to reset passwords.', 403);
+      } else needRole('Admin');
+      const target = getOr404(store.users, seg[2], 'User');
+      const temp = genTempPassword();
+      target.password = temp; save();
+      return { tempPassword: temp };
+    }
+    if (resource === 'auth' && seg[1] === 'change-password' && method === 'POST') {
+      needAuth();
+      const me = getOr404(store.users, user.id, 'User');
+      if (me.password !== body.currentPassword) bad('INVALID_CREDENTIALS', 'Your current password is wrong.', 401);
+      if (!body.newPassword || String(body.newPassword).length < 6) bad('VALIDATION', 'The new password must be at least 6 characters.');
+      me.password = body.newPassword; save();
+      return { ok: true };
+    }
+    if (resource === 'auth' && seg[1] === 'forgot-password' && method === 'POST') {
+      const target = store.users.find((x) => x.email === String(body.email || '').toLowerCase());
+      if (!target) bad('NOT_FOUND', 'No account with this email.', 404);
+      const token = genToken();
+      store.passwordResets[token] = { userId: target.id, expiresAt: Date.now() + 60 * 60 * 1000 };
+      save();
+      return { resetToken: token };
+    }
+    if (resource === 'auth' && seg[1] === 'reset-password' && method === 'POST') {
+      const rec = store.passwordResets[body.token];
+      if (!rec || rec.expiresAt < Date.now()) bad('VALIDATION', 'This reset token is invalid or expired.', 400);
+      if (!body.newPassword || String(body.newPassword).length < 6) bad('VALIDATION', 'The new password must be at least 6 characters.');
+      const target = getOr404(store.users, rec.userId, 'User');
+      target.password = body.newPassword;
+      delete store.passwordResets[body.token];
+      save();
+      return { ok: true };
+    }
+    // --- admin: affairs permissions (PUT is Admin-only; an Affairs user may
+    // GET their OWN flags so the app can show only what was granted — the
+    // contract marks the endpoint Admin-only, but Affairs cannot fetch its
+    // flags on login otherwise)
+    if (resource === 'admin' && seg[1] === 'affairs-permissions' && seg[2]) {
+      needAuth();
+      const target = getOr404(store.users, seg[2], 'User');
+      if (target.role !== 'Affairs') bad('VALIDATION', 'Permissions can only be set for Affairs accounts.');
+      if (method === 'GET') {
+        if (user.role === 'Affairs' && target.id === user.id) return affairsFlagsFor(target.id);
+        needRole('Admin');
+        return affairsFlagsFor(target.id);
+      }
+      if (method === 'PUT') {
+        needRole('Admin');
+        const flags = {};
+        Object.keys(DEFAULT_AFFAIRS_FLAGS).forEach((k) => { flags[k] = body && body[k] !== undefined ? !!body[k] : DEFAULT_AFFAIRS_FLAGS[k]; });
+        store.affairsPermissions[target.id] = flags;
+        save();
+        return flags;
+      }
     }
     // --- dashboards
     if (resource === 'dashboards' && method === 'GET') {
@@ -242,6 +472,7 @@
         return {
           totalStudents: store.students.filter((s) => s.isActive).length,
           totalTeachers: store.teachers.filter((t) => t.isActive).length,
+          totalParents: store.parents.length,
           activeClasses: store.classes.filter((c) => c.isActive).length,
           currentAcademicYear: year ? year.name : null,
           attendanceRate: attendancePct(store.attendance),
@@ -302,6 +533,7 @@
           totalStudents,
           activeEnrollments,
           unenrolledStudents,
+          recentAccountCreations: store.users.filter((u) => u.createdBy).sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || ''))).slice(0, 5).map((u) => ({ id: u.id, name: u.fullName, email: u.email, role: u.role, createdAt: u.createdAt })),
           recentEnrollments: store.enrollments.slice(-5).reverse().map((e) => {
             const s = find(store.students, e.studentId), c = find(store.classes, e.classId);
             return { text: (s ? s.fullName : 'Student') + ' enrolled in ' + (c ? c.name : 'a class'), date: e.enrollmentDate };
@@ -365,19 +597,33 @@
       // Admin and Teacher record attendance and grades.
       if (method === 'POST' || method === 'PUT') {
         if (resource === 'students' || resource === 'enrollments') needRole('Admin', 'Affairs');
-        else if (resource === 'attendance' || resource === 'assessments' || resource === 'grades') needRole('Admin', 'Teacher');
+        else if (resource === 'attendance' || resource === 'assessments') needRole('Admin', 'Teacher');
+        else if (resource === 'grades') {
+          // Affairs may add grades only when the Admin granted CanAddGrades.
+          if (user.role === 'Affairs') {
+            if (!affairsFlagsFor(user.id).CanAddGrades) bad('FORBIDDEN', 'The Admin has not allowed you to add grades.', 403);
+          } else needRole('Admin', 'Teacher');
+        }
         else needRole('Admin');
+        if (resource === 'students' && method === 'PUT' && user.role === 'Affairs' && !affairsFlagsFor(user.id).CanEditStudents) bad('FORBIDDEN', 'The Admin has not allowed you to edit student records.', 403);
       }
 
       if (method === 'GET') {
         if (resource === 'announcements') return store.announcements.filter((a) => a.targetRole === 'All' || a.targetRole === user.role);
-        if (id) return getOr404(listRef, id, resource);
-        return list(listRef);
+        if (id) {
+          const item = getOr404(listRef, id, resource);
+          const scoped = scopeList(resource, [item], user);
+          if (!scoped.length) bad('FORBIDDEN', 'You are not allowed to see this record.', 403);
+          return scoped[0];
+        }
+        return scopeList(resource, list(listRef), user);
       }
       if (method === 'POST') return createResource(resource, body, user);
       if (method === 'PUT' && id) return updateResource(resource, id, body, user);
       if (method === 'DELETE' && id) {
-        needRole('Admin');
+        if (resource === 'students' && user.role === 'Affairs') {
+          if (!affairsFlagsFor(user.id).CanDeleteStudents) bad('FORBIDDEN', 'The Admin has not allowed you to delete student records.', 403);
+        } else needRole('Admin');
         const item = getOr404(listRef, id, resource);
         if (resource === 'students' && store.enrollments.some((e) => e.studentId === item.id)) bad('BUSINESS_RULE', 'This student has enrollments. Deactivate the student instead of deleting.');
         if (resource === 'teachers' && store.assignments.some((a) => a.teacherId === item.id && a.isActive)) bad('BUSINESS_RULE', 'This teacher has active assignments. Deactivate the teacher instead of deleting.');
