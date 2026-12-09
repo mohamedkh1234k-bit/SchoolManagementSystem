@@ -55,3 +55,11 @@ public sealed class ParentDashboardDto
     public List<ChildSummaryDto> Children { get; set; } = new();
     public List<AnnouncementResponse> Announcements { get; set; } = new();
 }
+
+public sealed class AffairsDashboardDto
+{
+    public int TotalStudents { get; set; }
+    public int ActiveEnrollments { get; set; }
+    public int UnenrolledStudents { get; set; }
+    public List<RecentActivityDto> RecentEnrollments { get; set; } = new();
+}

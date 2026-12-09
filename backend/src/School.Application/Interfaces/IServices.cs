@@ -158,4 +158,5 @@ public interface IDashboardService
     Task<Result<TeacherDashboardDto>> GetTeacherDashboardAsync(CancellationToken ct = default);
     Task<Result<StudentDashboardDto>> GetStudentDashboardAsync(CancellationToken ct = default);
     Task<Result<ParentDashboardDto>> GetParentDashboardAsync(CancellationToken ct = default);
+    Task<Result<AffairsDashboardDto>> GetAffairsDashboardAsync(CancellationToken ct = default);
 }

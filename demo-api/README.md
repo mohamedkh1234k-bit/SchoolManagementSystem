@@ -21,6 +21,9 @@ Listens on **http://localhost:5000** (override with `PORT=5001 node server.js`).
 
 - `POST /api/auth/login` with `{ "email", "password" }` returns
   `{ "token", "user": { "email", "role", "fullName", "linkedId" } }`.
+- There is no public sign-up: accounts are created only by an Admin
+  (student-affairs staff) through the admin users endpoint; everyone else
+  only logs in.
 - The token is `base64(JSON { email, role, linkedId })`. Send it as
   `Authorization: Bearer <token>` on every protected route.
 - Without a token you get `401 { isSuccess:false, error:{ code:"UNAUTHORIZED", ... } }`.
@@ -47,6 +50,7 @@ matching HTTP status (400 validation / business rule, 401 auth, 403 forbidden, 4
 | Role | Email | Password |
 |---|---|---|
 | Admin | admin@school.local | Admin123! |
+| Affairs | affairs@school.local | Affairs123! |
 | Teacher | ahmed@school.local | Teacher123! |
 | Student | student1@school.local | Student123! |
 | Parent | parent1@school.local | Parent123! |

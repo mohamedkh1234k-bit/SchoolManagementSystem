@@ -45,13 +45,27 @@
   };
 
   // Check whether the live API answers. Cheap: GET /health (no auth needed).
+  // NOTE: must never hang — both screens start hidden in index.html and the
+  // login screen only appears after this resolves, so a stuck health check
+  // leaves a fresh visitor on a blank page. Abort after 2.5s and fall back
+  // to demo mode (a visitor's machine has no API on localhost:5000).
   ApiClient.prototype.checkLive = async function () {
     if (this.liveChecked) return this.mode === 'live';
     try {
-      const res = await fetch(this.baseUrl.replace(/\/api\/?$/, '') + '/api/health', { method: 'GET' });
+      var controller = null;
+      var signal;
+      var timer = null;
+      if (typeof AbortController !== 'undefined') {
+        controller = new AbortController();
+        signal = controller.signal;
+        timer = setTimeout(function () { controller.abort(); }, 2500);
+      }
+      const res = await fetch(this.baseUrl.replace(/\/api\/?$/, '') + '/api/health', { method: 'GET', signal: signal });
       this.mode = res.ok ? 'live' : 'demo';
     } catch (e) {
       this.mode = 'demo';
+    } finally {
+      if (timer) clearTimeout(timer);
     }
     this.liveChecked = true;
     return this.mode === 'live';
@@ -94,11 +108,21 @@
   };
 
   // --- auth
+  // The real backend returns LinkedStudentId / LinkedTeacherId / LinkedParentId;
+  // the demo store returns a single linkedId. Normalize to linkedId so the app
+  // (menu, dashboards, ownership checks) works the same in both modes.
+  function normalizeUser(u) {
+    if (!u) return u;
+    if (u.linkedId === undefined || u.linkedId === null) {
+      u.linkedId = u.linkedStudentId || u.linkedTeacherId || u.linkedParentId || null;
+    }
+    return u;
+  }
   ApiClient.prototype.login = async function (email, password) {
     const data = await this.request('POST', 'auth/login', { email, password });
     // In demo mode the token is a demo token; keep it the same way.
-    this.saveSession(data.token, data.user);
-    return data.user;
+    this.saveSession(data.token, normalizeUser(data.user));
+    return this.user;
   };
   ApiClient.prototype.logout = function () { this.clearSession(); };
 

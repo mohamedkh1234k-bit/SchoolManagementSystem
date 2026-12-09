@@ -62,6 +62,7 @@ if you want to change ports) and Swagger UI is at `http://localhost:5000/swagger
 | Email | Password | Role | Linked to |
 |---|---|---|---|
 | `admin@school.local` | `Admin123!` | Admin | — |
+| `affairs@school.local` | `Affairs123!` | Affairs | — |
 | `ahmed@school.local` | `Teacher123!` | Teacher | Ahmed Hassan (Mathematics) |
 | `student1@school.local` | `Student123!` | Student | Youssef Mohamed (class 1A) |
 | `parent1@school.local` | `Parent123!` | Parent | Mohamed Ali (father of Youssef + Mariam) |
@@ -125,11 +126,11 @@ Failures: `HTTP 400/401/403/404/409` with
 
 ## Endpoints
 
-Base URL: `http://localhost:5000/api` — all endpoints except login require a JWT.
+Base URL: `http://localhost:5000/api` — all endpoints except login and public self-registration require a JWT.
 
 | Area | Endpoints |
 |---|---|
-| Auth | `POST /auth/login` · `POST /auth/register-admin-only` (Admin) · `GET /auth/users` (Admin) |
+| Auth | `POST /auth/login` · `POST /auth/register-admin-only` (Admin only — no public sign-up) · `GET /auth/users` (Admin) |
 | Academic years | `GET /academicyears` · `GET /academicyears/{id}` · `POST /academicyears` (Admin) · `PUT /academicyears/{id}` (Admin) · `POST /academicyears/{id}/activate` (Admin) · `DELETE /academicyears/{id}` (Admin) |
 | Stages | `GET /stages` · `GET /stages/{id}` · `POST /stages` · `PUT /stages/{id}` · `POST /stages/{id}/set-active?isActive=` (Admin) |
 | Grade levels | `GET /gradelevels?stageId=` · `GET /gradelevels/{id}` · `POST /gradelevels` · `PUT /gradelevels/{id}` · `POST /gradelevels/{id}/set-active?isActive=` (Admin) |
@@ -156,7 +157,7 @@ Base URL: `http://localhost:5000/api` — all endpoints except login require a J
 - Read `isSuccess` / `error.message` from every response — error messages are
   human-readable and safe to show (e.g. "Class '1A' is full (capacity 30).").
 - Dashboards are role-specific: after login, call the dashboard endpoint that
-  matches the logged-in `role` (`/api/dashboards/admin|teacher|student|parent`);
+  matches the logged-in `role` (`/api/dashboards/admin|teacher|student|parent|affairs`);
   the backend already filters everything to what that user may see.
 - CORS is open (`AllowAnyOrigin`) for local development — restrict it to the
   frontend origin before deploying.

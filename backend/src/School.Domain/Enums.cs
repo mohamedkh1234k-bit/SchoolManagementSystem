@@ -34,7 +34,8 @@ public enum UserRole
     Admin = 0,
     Teacher = 1,
     Student = 2,
-    Parent = 3
+    Parent = 3,
+    Affairs = 4
 }
 
 public enum AnnouncementAudience

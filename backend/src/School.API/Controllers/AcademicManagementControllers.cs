@@ -47,7 +47,7 @@ public sealed class EnrollmentsController : ApiControllerBase
     public EnrollmentsController(IEnrollmentService service) => _service = service;
 
     [HttpGet]
-    [Authorize(Roles = "Admin,Teacher")]
+    [Authorize(Roles = "Admin,Teacher,Affairs")]
     public async Task<ActionResult<Result<List<EnrollmentResponse>>>> GetAll(
         [FromQuery] int? classId, [FromQuery] int? studentId, CancellationToken ct)
         => Respond(await _service.GetAllAsync(classId, studentId, ct));
@@ -57,7 +57,7 @@ public sealed class EnrollmentsController : ApiControllerBase
         => Respond(await _service.GetByIdAsync(id, ct));
 
     [HttpPost]
-    [Authorize(Roles = "Admin")]
+    [Authorize(Roles = "Admin,Affairs")]
     public async Task<ActionResult<Result<EnrollmentResponse>>> Enroll([FromBody] EnrollmentCreateDto dto, CancellationToken ct)
         => Respond(await _service.EnrollAsync(dto, ct));
 

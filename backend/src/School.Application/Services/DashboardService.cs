@@ -262,4 +262,37 @@ public sealed class DashboardService : IDashboardService
             Announcements = announcementResponses
         });
     }
+
+    public async Task<Result<AffairsDashboardDto>> GetAffairsDashboardAsync(CancellationToken ct = default)
+    {
+        var totalStudents = await _uow.Repository<Student>().CountAsync(s => s.IsActive, ct);
+        var enrollments = await _uow.Repository<StudentEnrollment>().GetAllAsync(ct);
+        var activeEnrollments = enrollments.Count(e => e.Status == EnrollmentStatus.Active);
+        var enrolledStudentIds = enrollments
+            .Where(e => e.Status == EnrollmentStatus.Active)
+            .Select(e => e.StudentId).ToHashSet();
+        var activeStudents = await _uow.Repository<Student>().FindAsync(s => s.IsActive, ct);
+        var unenrolledStudents = activeStudents.Count(s => !enrolledStudentIds.Contains(s.Id));
+
+        var recent = enrollments.OrderByDescending(e => e.EnrollmentDate).Take(5).ToList();
+        var activities = new List<RecentActivityDto>();
+        foreach (var e in recent)
+        {
+            var student = await _uow.Repository<Student>().GetByIdAsync(e.StudentId, ct);
+            var klass = await _uow.Repository<SchoolClass>().GetByIdAsync(e.ClassId, ct);
+            activities.Add(new RecentActivityDto
+            {
+                Description = $"{student?.FullName ?? "A student"} enrolled in {klass?.Name ?? "a class"} ({e.Status})",
+                At = e.EnrollmentDate
+            });
+        }
+
+        return Result<AffairsDashboardDto>.Success(new AffairsDashboardDto
+        {
+            TotalStudents = totalStudents,
+            ActiveEnrollments = activeEnrollments,
+            UnenrolledStudents = unenrolledStudents,
+            RecentEnrollments = activities
+        });
+    }
 }

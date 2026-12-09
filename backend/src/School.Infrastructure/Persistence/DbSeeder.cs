@@ -212,6 +212,7 @@ public static class DbSeeder
 
         db.Users.AddRange(
             new AppUser { FullName = "System Admin", Email = "admin@school.local", PasswordHash = hasher.Hash("Admin123!"), Role = UserRole.Admin },
+            new AppUser { FullName = "Student Affairs", Email = "affairs@school.local", PasswordHash = hasher.Hash("Affairs123!"), Role = UserRole.Affairs },
             new AppUser { FullName = "Ahmed Hassan", Email = "ahmed@school.local", PasswordHash = hasher.Hash("Teacher123!"), Role = UserRole.Teacher, LinkedTeacherId = ahmed.Id },
             new AppUser { FullName = "Youssef Mohamed", Email = "student1@school.local", PasswordHash = hasher.Hash("Student123!"), Role = UserRole.Student, LinkedStudentId = students[0].Id },
             new AppUser { FullName = "Mohamed Ali", Email = "parent1@school.local", PasswordHash = hasher.Hash("Parent123!"), Role = UserRole.Parent, LinkedParentId = parent1.Id });

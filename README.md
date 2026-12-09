@@ -11,6 +11,7 @@ grades, timetable, announcements, reports, and a different dashboard per role.
 | Role | Can do |
 |---|---|
 | **Admin** | Full management: people, years, stages, subjects, classes, enrollments, assignments, timetable, announcements, reports |
+| **Affairs** | See student data and add students, place them in classes (enrollments). Cannot see teachers, parents, classes setup, timetable, attendance, grades or reports. Cannot create accounts — only the Admin creates accounts. |
 | **Teacher** | See assigned classes and students, take attendance, enter grades, see own timetable |
 | **Student** | See own profile, class, subjects, grades, attendance and timetable |
 | **Parent** | See only their own children: attendance, grades, timetable, announcements |
@@ -131,6 +132,7 @@ Base: `http://localhost:5000/api` — auth: `Authorization: Bearer <token>` from
 | Method | Endpoint | Description |
 |---|---|---|
 | POST | `/auth/login` | Log in, returns `{ token, user }` |
+| POST | `/auth/register-admin-only` | Admin only: create any account linked to an existing person record (no public sign-up) |
 | GET | `/auth/me` | Current user |
 | GET/POST/PUT/DELETE | `/academic-years`, `/stages`, `/grade-levels`, `/subjects`, `/grade-subjects`, `/students`, `/parents`, `/teachers`, `/classes`, `/assignments`, `/timetable`, `/announcements` | Full CRUD |
 | GET/POST | `/student-parents` | Link parent ↔ student |
@@ -138,7 +140,7 @@ Base: `http://localhost:5000/api` — auth: `Authorization: Bearer <token>` from
 | POST | `/enrollments/{id}/transfer` | Move a student to another class (keeps history) |
 | GET/POST/PUT | `/attendance` | Record / update attendance |
 | GET/POST | `/assessments`, `/grades` | Create assessments, enter grades |
-| GET | `/dashboards/admin`, `/dashboards/teacher`, `/dashboards/student`, `/dashboards/parent` | Role dashboards |
+| GET | `/dashboards/admin`, `/dashboards/teacher`, `/dashboards/student`, `/dashboards/parent`, `/dashboards/affairs` | Role dashboards |
 | GET | `/reports/attendance`, `/reports/grades` | Attendance % per class, average grade per subject |
 | GET | `/health` | Health check (no auth) |
 

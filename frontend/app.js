@@ -118,8 +118,8 @@
   // ---------------------------------------------------------------- navigation
   var NAV = [
     { group: 'Main', items: [
-      { id: 'dashboard', title: 'Dashboard', icon: '▦', roles: ['Admin', 'Teacher', 'Student', 'Parent'] },
-      { id: 'announcements', title: 'Announcements', icon: '✉', roles: ['Admin', 'Teacher', 'Student', 'Parent'] },
+      { id: 'dashboard', title: 'Dashboard', icon: '▦', roles: ['Admin', 'Teacher', 'Student', 'Parent', 'Affairs'] },
+      { id: 'announcements', title: 'Announcements', icon: '✉', roles: ['Admin', 'Teacher', 'Student', 'Parent', 'Affairs'] },
       { id: 'reports', title: 'Reports', icon: '▤', roles: ['Admin', 'Teacher'] },
     ] },
     { group: 'School setup', items: [
@@ -128,13 +128,13 @@
       { id: 'subjects', title: 'Subjects', icon: '✎', roles: ['Admin'] },
     ] },
     { group: 'People', items: [
-      { id: 'students', title: 'Students', icon: '◉', roles: ['Admin', 'Teacher'] },
+      { id: 'students', title: 'Students', icon: '◉', roles: ['Admin', 'Teacher', 'Affairs'] },
       { id: 'parents', title: 'Parents', icon: '♥', roles: ['Admin'] },
       { id: 'teachers', title: 'Teachers', icon: '✦', roles: ['Admin'] },
     ] },
     { group: 'Academic', items: [
       { id: 'classes', title: 'Classes', icon: '▣', roles: ['Admin'] },
-      { id: 'enrollments', title: 'Enrollments', icon: '⇄', roles: ['Admin'] },
+      { id: 'enrollments', title: 'Enrollments', icon: '⇄', roles: ['Admin', 'Affairs'] },
       { id: 'assignments', title: 'Teaching Assignments', icon: '⚑', roles: ['Admin'] },
       { id: 'timetable', title: 'Timetable', icon: '▦', roles: ['Admin', 'Teacher', 'Student', 'Parent'] },
     ] },
@@ -197,6 +197,14 @@
       btn.addEventListener('click', function () { doLogin(btn.dataset.email, btn.dataset.pass); });
     });
   }
+  function enterApp(user) {
+    state.user = user;
+    $('#login-screen').classList.add('hidden');
+    $('#app-screen').classList.remove('hidden');
+    $('#user-name').textContent = user.fullName;
+    $('#user-role').textContent = user.role + ' · ' + user.email;
+    go('dashboard');
+  }
   async function doLogin(email, password) {
     var errEl = $('#login-error');
     errEl.classList.add('hidden');
@@ -205,13 +213,8 @@
     try {
       api.setBaseUrl($('#api-base-input').value.trim() || api.baseUrl);
       var user = await api.login(email, password);
-      state.user = user;
-      $('#login-screen').classList.add('hidden');
-      $('#app-screen').classList.remove('hidden');
-      $('#user-name').textContent = user.fullName;
-      $('#user-role').textContent = user.role + ' · ' + user.email;
+      enterApp(user);
       toast('Welcome, ' + user.fullName + '!', 'success');
-      go('dashboard');
     } catch (e) {
       errEl.textContent = e.message || 'Login failed. Check your email and password.';
       errEl.classList.remove('hidden');
@@ -307,6 +310,23 @@
               '</div>';
           }).join('') : '<p class="muted">No children linked to your account.</p>') +
           '<div class="card"><h2>Announcements for you</h2>' + announcementsHtml(state.cache.announcements) + '</div>';
+      } else if (role === 'Affairs') {
+        var f = await api.dashboard('affairs');
+        contentEl.innerHTML =
+          '<div class="stat-grid">' +
+          statCard('Total Students', f.totalStudents, 'Active students in the school') +
+          statCard('Active Enrollments', f.activeEnrollments, 'Students placed in a class') +
+          statCard('Students Without a Class', f.unenrolledStudents, 'Active students not enrolled yet') +
+          '</div>' +
+          '<div class="grid-2"><div class="card"><h2>Recent enrollments</h2>' +
+          (f.recentEnrollments && f.recentEnrollments.length
+            ? f.recentEnrollments.map(function (a) { return '<div class="list-row"><span>' + esc(a.text) + '</span><span class="muted small">' + esc(a.date) + '</span></div>'; }).join('')
+            : '<p class="muted">No enrollments yet.</p>') +
+          '</div><div class="card"><h2>Quick actions</h2>' +
+          '<div style="display:flex;gap:10px;flex-wrap:wrap">' +
+          '<button class="btn" onclick="window.__go(\'students\')">Add student</button>' +
+          '<button class="btn secondary" onclick="window.__go(\'enrollments\')">Enroll student</button>' +
+          '</div><p class="muted" style="margin-top:10px">You see student data only. Accounts are created by the Admin.</p></div></div>';
       }
     } catch (e) { showError(e.message); }
   }
@@ -527,7 +547,7 @@
     try {
       await loadAll();
       var c = state.cache;
-      var canEdit = state.user.role === 'Admin';
+      var canEdit = state.user.role === 'Admin' || state.user.role === 'Affairs';
       contentEl.innerHTML =
         '<div class="toolbar">' + searchBox('q', 'Search students…') + '<span class="spacer"></span>' +
         (canEdit ? '<button class="btn" id="add-student">+ New student</button>' : '') + '</div>' +
@@ -736,18 +756,20 @@
     try {
       await loadAll();
       var c = state.cache;
+      var canEnroll = state.user.role === 'Admin' || state.user.role === 'Affairs';
+      var canTransfer = state.user.role === 'Admin';
       contentEl.innerHTML =
         '<div class="toolbar">' + searchBox('q', 'Search enrollments…') + '<span class="spacer"></span>' +
-        '<button class="btn" id="add-enr">+ Enroll student</button></div>' +
+        (canEnroll ? '<button class="btn" id="add-enr">+ Enroll student</button>' : '') + '</div>' +
         '<div class="card"><div class="table-wrap"><table id="tbl"><thead><tr><th>Student</th><th>Class</th><th>Academic year</th><th>Enrolled on</th><th>Status</th><th></th></tr></thead><tbody>' +
         c.enrollments.map(function (e) {
           return '<tr><td><b>' + esc(nameOf(c.students, e.studentId)) + '</b></td><td>' + esc(nameOf(c.classes, e.classId)) + '</td><td>' + esc(nameOf(c.years, e.academicYearId)) + '</td>' +
             '<td>' + esc(e.enrollmentDate) + '</td><td>' + (e.status === 'Active' ? badge('Active', 'green') : badge(e.status, 'gray')) + '</td>' +
-            '<td>' + (e.status === 'Active' ? '<button class="btn small secondary" data-transfer="' + e.id + '">Transfer</button>' : '') + '</td></tr>';
+            '<td>' + (e.status === 'Active' && canTransfer ? '<button class="btn small secondary" data-transfer="' + e.id + '">Transfer</button>' : '') + '</td></tr>';
         }).join('') + '</tbody></table></div></div>' +
         '<p class="muted small">A student has one active enrollment per academic year. Transferring keeps the old enrollment as history (status "Transferred") and creates a new active one. Class capacity is enforced.</p>';
       filterRows('q', 'tbl');
-      $('#add-enr').onclick = function () {
+      if (canEnroll) $('#add-enr').onclick = function () {
         var unenrolled = c.students.filter(function (s) {
           return s.isActive && !c.enrollments.some(function (e) { return e.studentId === s.id && e.academicYearId === c.activeYear.id && e.status === 'Active'; });
         });

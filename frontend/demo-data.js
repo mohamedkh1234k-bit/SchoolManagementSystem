@@ -54,6 +54,7 @@
         { id: 5, email: 'student1@school.local', password: 'Student123!', role: 'Student', fullName: 'Adam Mohamed', linkedId: 1 },
         { id: 6, email: 'parent1@school.local', password: 'Parent123!', role: 'Parent', fullName: 'Mohamed Ali', linkedId: 1 },
         { id: 7, email: 'parent2@school.local', password: 'Parent123!', role: 'Parent', fullName: 'Hala Mostafa', linkedId: 2 },
+        { id: 8, email: 'affairs@school.local', password: 'Affairs123!', role: 'Affairs', fullName: 'Student Affairs', linkedId: null },
       ],
       academicYears: [
         { id: 1, name: '2025-2026', startDate: '2025-09-01', endDate: '2026-06-30', status: 'Active' },
@@ -231,7 +232,6 @@
       if (!u) bad('INVALID_CREDENTIALS', 'Wrong email or password.', 401);
       return { token: 'demo-' + u.id + '-' + Date.now(), user: { email: u.email, role: u.role, fullName: u.fullName, linkedId: u.linkedId } };
     }
-
     // --- dashboards
     if (resource === 'dashboards' && method === 'GET') {
       needAuth();
@@ -292,6 +292,22 @@
         });
         return { children };
       }
+      if (kind === 'affairs') {
+        needRole('Affairs', 'Admin');
+        const totalStudents = store.students.filter((s) => s.isActive).length;
+        const activeEnrollments = store.enrollments.filter((e) => e.status === 'Active').length;
+        const enrolledIds = new Set(store.enrollments.filter((e) => e.status === 'Active').map((e) => e.studentId));
+        const unenrolledStudents = store.students.filter((s) => s.isActive && !enrolledIds.has(s.id)).length;
+        return {
+          totalStudents,
+          activeEnrollments,
+          unenrolledStudents,
+          recentEnrollments: store.enrollments.slice(-5).reverse().map((e) => {
+            const s = find(store.students, e.studentId), c = find(store.classes, e.classId);
+            return { text: (s ? s.fullName : 'Student') + ' enrolled in ' + (c ? c.name : 'a class'), date: e.enrollmentDate };
+          }),
+        };
+      }
     }
 
     // --- reports
@@ -342,6 +358,15 @@
         const ne = { id: nextId(store.enrollments), studentId: e.studentId, classId: cls.id, academicYearId: e.academicYearId, enrollmentDate: new Date().toISOString().slice(0, 10), status: 'Active' };
         store.enrollments.push(ne); save();
         return ne;
+      }
+
+      // write permissions mirror the backend: only Admin creates/updates most
+      // records; Affairs may add and update students and enroll them; only
+      // Admin and Teacher record attendance and grades.
+      if (method === 'POST' || method === 'PUT') {
+        if (resource === 'students' || resource === 'enrollments') needRole('Admin', 'Affairs');
+        else if (resource === 'attendance' || resource === 'assessments' || resource === 'grades') needRole('Admin', 'Teacher');
+        else needRole('Admin');
       }
 
       if (method === 'GET') {
@@ -556,6 +581,7 @@
     reset: function () { store = buildSeed(); save(); },
     demoAccounts: [
       { role: 'Admin', email: 'admin@school.local', password: 'Admin123!' },
+      { role: 'Affairs', email: 'affairs@school.local', password: 'Affairs123!' },
       { role: 'Teacher', email: 'ahmed@school.local', password: 'Teacher123!' },
       { role: 'Student', email: 'student1@school.local', password: 'Student123!' },
       { role: 'Parent', email: 'parent1@school.local', password: 'Parent123!' },

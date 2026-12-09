@@ -153,4 +153,9 @@ public sealed class DashboardsController : ApiControllerBase
     [Authorize(Roles = "Parent")]
     public async Task<ActionResult<Result<ParentDashboardDto>>> Parent(CancellationToken ct)
         => Respond(await _service.GetParentDashboardAsync(ct));
+
+    [HttpGet("affairs")]
+    [Authorize(Roles = "Affairs")]
+    public async Task<ActionResult<Result<AffairsDashboardDto>>> Affairs(CancellationToken ct)
+        => Respond(await _service.GetAffairsDashboardAsync(ct));
 }

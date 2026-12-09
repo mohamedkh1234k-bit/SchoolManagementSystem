@@ -77,6 +77,7 @@ function seed() {
       { id: 5, email: 'student1@school.local', password: 'Student123!', role: 'Student', fullName: 'Adam Mohamed', linkedId: 1 },
       { id: 6, email: 'parent1@school.local', password: 'Parent123!', role: 'Parent', fullName: 'Mohamed Ali', linkedId: 1 },
       { id: 7, email: 'parent2@school.local', password: 'Parent123!', role: 'Parent', fullName: 'Hala Mostafa', linkedId: 2 },
+      { id: 8, email: 'affairs@school.local', password: 'Affairs123!', role: 'Affairs', fullName: 'Student Affairs', linkedId: null },
     ],
     academicYears: [
       { id: 1, name: '2025-2026', startDate: '2025-09-01', endDate: '2026-06-30', status: 'Active' },
@@ -657,6 +658,17 @@ function dashboardParent(user) {
   });
   return ok({ children });
 }
+function dashboardAffairs() {
+  const totalStudents = store.students.filter((s) => s.isActive).length;
+  const activeEnrollments = store.enrollments.filter((e) => e.status === 'Active').length;
+  const enrolledIds = new Set(store.enrollments.filter((e) => e.status === 'Active').map((e) => e.studentId));
+  const unenrolledStudents = store.students.filter((s) => s.isActive && !enrolledIds.has(s.id)).length;
+  const recentEnrollments = [...store.enrollments].slice(-5).reverse().map((e) => {
+    const s = find(store.students, e.studentId), c = find(store.classes, e.classId);
+    return { text: (s ? s.fullName : 'Student') + ' enrolled in ' + (c ? c.name : 'a class'), date: e.enrollmentDate };
+  });
+  return ok({ totalStudents, activeEnrollments, unenrolledStudents, recentEnrollments });
+}
 
 // ---------------------------------------------------------------- reports
 function reportAttendance() {
@@ -754,8 +766,8 @@ route('DELETE', '/api/grade-subjects/:id', (req, q, p) => { requireRole(req, 'Ad
 // Students
 route('GET', '/api/students', (req) => { requireAuth(req); return listHandler(store.students)(req, {}); });
 route('GET', '/api/students/:id', (req, q, p) => { requireAuth(req); return ok(getByIdOr404(store.students, p.id, 'Student')); });
-route('POST', '/api/students', (req, q, p, b) => { requireRole(req, 'Admin'); return createStudent(b); });
-route('PUT', '/api/students/:id', (req, q, p, b) => { requireRole(req, 'Admin'); return updateStudent(p.id, b); });
+route('POST', '/api/students', (req, q, p, b) => { requireRole(req, 'Admin', 'Affairs'); return createStudent(b); });
+route('PUT', '/api/students/:id', (req, q, p, b) => { requireRole(req, 'Admin', 'Affairs'); return updateStudent(p.id, b); });
 route('DELETE', '/api/students/:id', (req, q, p) => { requireRole(req, 'Admin'); return deleteHandler(store.students, 'Student', (s) => {
   if (store.enrollments.some((e) => e.studentId === s.id)) bad('BUSINESS_RULE', 'This student has enrollments. Deactivate the student instead of deleting.');
 })(req, q, p.id); });
@@ -792,7 +804,7 @@ route('DELETE', '/api/classes/:id', (req, q, p) => { requireRole(req, 'Admin'); 
 
 // Enrollments
 route('GET', '/api/enrollments', (req, q) => { requireAuth(req); return listHandler(store.enrollments)(req, q); });
-route('POST', '/api/enrollments', (req, q, p, b) => { requireRole(req, 'Admin'); return createEnrollment(b); });
+route('POST', '/api/enrollments', (req, q, p, b) => { requireRole(req, 'Admin', 'Affairs'); return createEnrollment(b); });
 route('POST', '/api/enrollments/:id/transfer', (req, q, p, b) => { requireRole(req, 'Admin'); return transferEnrollment(p.id, b); });
 route('DELETE', '/api/enrollments/:id', (req, q, p) => { requireRole(req, 'Admin'); return deleteHandler(store.enrollments, 'Enrollment', (e) => {
   if (store.attendance.some((a) => a.studentEnrollmentId === e.id) || store.grades.some((g) => g.studentEnrollmentId === e.id)) bad('BUSINESS_RULE', 'This enrollment has attendance or grades history and cannot be deleted.');
@@ -806,14 +818,14 @@ route('DELETE', '/api/assignments/:id', (req, q, p) => { requireRole(req, 'Admin
 
 // Attendance
 route('GET', '/api/attendance', (req, q) => { requireAuth(req); return listHandler(store.attendance)(req, q); });
-route('POST', '/api/attendance', (req, q, p, b) => createAttendance(req, b));
-route('PUT', '/api/attendance/:id', (req, q, p, b) => updateAttendance(req, p.id, b));
+route('POST', '/api/attendance', (req, q, p, b) => { requireRole(req, 'Admin', 'Teacher'); return createAttendance(req, b); });
+route('PUT', '/api/attendance/:id', (req, q, p, b) => { requireRole(req, 'Admin', 'Teacher'); return updateAttendance(req, p.id, b); });
 
 // Assessments & grades
 route('GET', '/api/assessments', (req, q) => { requireAuth(req); return listHandler(store.assessments)(req, q); });
-route('POST', '/api/assessments', (req, q, p, b) => createAssessment(req, b));
+route('POST', '/api/assessments', (req, q, p, b) => { requireRole(req, 'Admin', 'Teacher'); return createAssessment(req, b); });
 route('GET', '/api/grades', (req, q) => { requireAuth(req); return listHandler(store.grades)(req, q); });
-route('POST', '/api/grades', (req, q, p, b) => createGrade(req, b));
+route('POST', '/api/grades', (req, q, p, b) => { requireRole(req, 'Admin', 'Teacher'); return createGrade(req, b); });
 
 // Timetable
 route('GET', '/api/timetable', (req, q) => { requireAuth(req); return listHandler(store.timetable)(req, q); });
@@ -832,6 +844,7 @@ route('GET', '/api/dashboards/admin', (req) => { requireRole(req, 'Admin'); retu
 route('GET', '/api/dashboards/teacher', (req) => { const u = requireRole(req, 'Teacher', 'Admin'); return dashboardTeacher(u); });
 route('GET', '/api/dashboards/student', (req) => { const u = requireRole(req, 'Student', 'Admin'); return dashboardStudent(u); });
 route('GET', '/api/dashboards/parent', (req) => { const u = requireRole(req, 'Parent', 'Admin'); return dashboardParent(u); });
+route('GET', '/api/dashboards/affairs', (req) => { requireRole(req, 'Affairs', 'Admin'); return dashboardAffairs(); });
 route('GET', '/api/reports/attendance', (req) => { requireRole(req, 'Admin', 'Teacher'); return reportAttendance(); });
 route('GET', '/api/reports/grades', (req) => { requireRole(req, 'Admin', 'Teacher'); return reportGrades(); });
 

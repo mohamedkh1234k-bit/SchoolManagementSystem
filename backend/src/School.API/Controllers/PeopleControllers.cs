@@ -13,13 +13,13 @@ public sealed class StudentsController : ApiControllerBase
     public StudentsController(IStudentService service) => _service = service;
 
     [HttpGet]
-    [Authorize(Roles = "Admin,Teacher")]
+    [Authorize(Roles = "Admin,Teacher,Affairs")]
     public async Task<ActionResult<Result<PagedResult<StudentResponse>>>> GetPaged(
         [FromQuery] int page = 1, [FromQuery] int pageSize = 20, CancellationToken ct = default)
         => Respond(await _service.GetPagedAsync(page, pageSize, ct));
 
     [HttpGet("all")]
-    [Authorize(Roles = "Admin,Teacher")]
+    [Authorize(Roles = "Admin,Teacher,Affairs")]
     public async Task<ActionResult<Result<List<StudentResponse>>>> GetAll(CancellationToken ct)
         => Respond(await _service.GetAllAsync(ct));
 
@@ -28,12 +28,12 @@ public sealed class StudentsController : ApiControllerBase
         => Respond(await _service.GetByIdAsync(id, ct));
 
     [HttpPost]
-    [Authorize(Roles = "Admin")]
+    [Authorize(Roles = "Admin,Affairs")]
     public async Task<ActionResult<Result<StudentResponse>>> Create([FromBody] StudentCreateDto dto, CancellationToken ct)
         => Respond(await _service.CreateAsync(dto, ct));
 
     [HttpPut("{id:int}")]
-    [Authorize(Roles = "Admin")]
+    [Authorize(Roles = "Admin,Affairs")]
     public async Task<ActionResult<Result<StudentResponse>>> Update(int id, [FromBody] StudentUpdateDto dto, CancellationToken ct)
         => Respond(await _service.UpdateAsync(id, dto, ct));
 
