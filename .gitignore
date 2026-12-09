@@ -1,0 +1,13 @@
+# Demo API runtime data (regenerated with seed data on first run)
+demo-api/data.json
+
+# .NET build outputs
+bin/
+obj/
+*.user
+*.suo
+.vs/
+
+# OS / editor
+.DS_Store
+Thumbs.db

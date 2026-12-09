@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>School Management System</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<!-- ================= LOGIN ================= -->
+<div id="login-screen" class="login-wrap hidden">
+  <div class="login-card">
+    <h1>School Management System</h1>
+    <p class="subtitle">Manage your school — students, teachers, classes, attendance and grades — in one place.</p>
+    <form id="login-form">
+      <div class="field">
+        <label for="login-email">Email</label>
+        <input id="login-email" type="email" required placeholder="admin@school.local" autocomplete="username">
+      </div>
+      <div class="field">
+        <label for="login-password">Password</label>
+        <input id="login-password" type="password" required placeholder="Your password" autocomplete="current-password">
+      </div>
+      <div id="login-error" class="error-box hidden"></div>
+      <button type="submit" class="btn btn-block" id="login-btn">Log in</button>
+    </form>
+    <div class="demo-accounts">
+      <h3>Demo accounts — click to log in</h3>
+      <div id="demo-accounts-list"></div>
+    </div>
+    <div class="api-base">
+      <label for="api-base-input">API base URL (leave as is for the demo API)</label>
+      <input id="api-base-input" type="text" value="http://localhost:5000/api">
+      <p style="margin-top:6px">If the API is not running, the app switches to <b>Demo Mode</b> automatically and saves data in your browser.</p>
+    </div>
+  </div>
+</div>
+
+<!-- ================= APP ================= -->
+<div id="app-screen" class="app hidden">
+  <aside class="sidebar">
+    <div class="brand">
+      <h2>School Manager</h2>
+      <span>School Management System</span>
+    </div>
+    <nav id="sidebar-nav"></nav>
+    <div class="user-box">
+      <b id="user-name"></b>
+      <span id="user-role" class="muted"></span><br>
+      <button class="logout" id="logout-btn">Log out</button>
+    </div>
+  </aside>
+  <div class="main">
+    <header class="topbar">
+      <h1 id="page-title">Dashboard</h1>
+      <span id="mode-badge" class="mode-badge demo">DEMO MODE</span>
+    </header>
+    <div class="content">
+      <div class="role-note">
+        <b>Security note:</b> this page only shows what your role is allowed to see. The backend also checks
+        every request — hiding a button is not the only protection. A parent, for example, cannot change a
+        student ID in the address bar and see another student's data.
+      </div>
+      <div id="page-content"></div>
+    </div>
+  </div>
+</div>
+
+<div id="modal-root"></div>
+<div id="toast-root"></div>
+
+<script src="demo-data.js"></script>
+<script src="api.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

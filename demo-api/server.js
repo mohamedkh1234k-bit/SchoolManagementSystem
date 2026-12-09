@@ -1,0 +1,857 @@
+// School Management System — Demo API (Node.js, zero dependencies).
+// Implements the SAME REST contract as the planned ASP.NET Core 10 backend:
+//   POST /api/auth/login, CRUD for every entity, GET /api/dashboards/*, /api/reports/*
+// In-memory store persisted to data.json. Business rules enforced server-side.
+// Run: node server.js   (PORT env var, default 5000)
+'use strict';
+
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+
+const PORT = process.env.PORT ? Number(process.env.PORT) : 5000;
+const DATA_FILE = path.join(__dirname, 'data.json');
+
+// ---------------------------------------------------------------- seed data
+function mondayOfThisWeek() {
+  const d = new Date();
+  const day = d.getDay(); // 0 Sun .. 6 Sat
+  const diff = (day + 6) % 7; // days since Monday
+  const m = new Date(d.getFullYear(), d.getMonth(), d.getDate() - diff);
+  return m;
+}
+function iso(d) { return d.toISOString().slice(0, 10); }
+function addDays(d, n) { const x = new Date(d); x.setDate(x.getDate() + n); return x; }
+
+function seed() {
+  const mon = mondayOfThisWeek();
+  const dates = [0, 1, 2, 3].map((n) => iso(addDays(mon, n))); // Mon..Thu this week
+
+  const students = [
+    { id: 1, fullName: 'Adam Mohamed', dateOfBirth: '2019-03-12', gender: 'Male', address: '12 Nile St, Tanta', phoneNumber: '01010000001', isActive: true },
+    { id: 2, fullName: 'Laila Ahmed', dateOfBirth: '2019-05-04', gender: 'Female', address: '8 Tahrir St, Tanta', phoneNumber: '01010000002', isActive: true },
+    { id: 3, fullName: 'Youssef Ali', dateOfBirth: '2019-01-22', gender: 'Male', address: '3 Station Rd, Tanta', phoneNumber: '01010000003', isActive: true },
+    { id: 4, fullName: 'Mariam Hassan', dateOfBirth: '2019-08-30', gender: 'Female', address: '21 Garden Ave, Tanta', phoneNumber: '01010000004', isActive: true },
+    { id: 5, fullName: 'Karim Omar', dateOfBirth: '2019-11-15', gender: 'Male', address: '5 School St, Tanta', phoneNumber: '01010000005', isActive: true },
+    { id: 6, fullName: 'Jana Mostafa', dateOfBirth: '2019-04-09', gender: 'Female', address: '17 Peace St, Tanta', phoneNumber: '01010000006', isActive: true },
+    { id: 7, fullName: 'Ziad Mahmoud', dateOfBirth: '2019-07-19', gender: 'Male', address: '9 El-Gomhoria St, Tanta', phoneNumber: '01010000007', isActive: true },
+    { id: 8, fullName: 'Farida Adel', dateOfBirth: '2019-02-27', gender: 'Female', address: '44 Stadium Rd, Tanta', phoneNumber: '01010000008', isActive: true },
+    { id: 9, fullName: 'Hamza Tarek', dateOfBirth: '2019-09-02', gender: 'Male', address: '2 Mosque St, Tanta', phoneNumber: '01010000009', isActive: true },
+    { id: 10, fullName: 'Nour Samy', dateOfBirth: '2018-06-14', gender: 'Female', address: '30 El-Bahr St, Tanta', phoneNumber: '01010000010', isActive: true },
+    { id: 11, fullName: 'Malak Sherif', dateOfBirth: '2018-10-08', gender: 'Female', address: '11 University St, Tanta', phoneNumber: '01010000011', isActive: true },
+    { id: 12, fullName: 'Belal Hatem', dateOfBirth: '2018-12-25', gender: 'Male', address: '6 Canal St, Tanta', phoneNumber: '01010000012', isActive: true },
+  ];
+  const enrollments = [
+    { id: 1, studentId: 1, classId: 1, academicYearId: 1, enrollmentDate: '2025-09-01', status: 'Active' },
+    { id: 2, studentId: 2, classId: 1, academicYearId: 1, enrollmentDate: '2025-09-01', status: 'Active' },
+    { id: 3, studentId: 3, classId: 1, academicYearId: 1, enrollmentDate: '2025-09-01', status: 'Active' },
+    { id: 4, studentId: 4, classId: 1, academicYearId: 1, enrollmentDate: '2025-09-01', status: 'Active' },
+    { id: 5, studentId: 5, classId: 1, academicYearId: 1, enrollmentDate: '2025-09-01', status: 'Active' },
+    { id: 6, studentId: 6, classId: 1, academicYearId: 1, enrollmentDate: '2025-09-01', status: 'Active' },
+    { id: 7, studentId: 7, classId: 2, academicYearId: 1, enrollmentDate: '2025-09-01', status: 'Active' },
+    { id: 8, studentId: 8, classId: 2, academicYearId: 1, enrollmentDate: '2025-09-01', status: 'Active' },
+    { id: 9, studentId: 9, classId: 2, academicYearId: 1, enrollmentDate: '2025-09-01', status: 'Active' },
+    { id: 10, studentId: 10, classId: 3, academicYearId: 1, enrollmentDate: '2025-09-01', status: 'Active' },
+    { id: 11, studentId: 11, classId: 3, academicYearId: 1, enrollmentDate: '2025-09-01', status: 'Active' },
+    { id: 12, studentId: 12, classId: 3, academicYearId: 1, enrollmentDate: '2025-09-01', status: 'Active' },
+  ];
+  // Attendance Mon..Thu this week: mostly Present, a few Absent/Late.
+  const attendance = [];
+  let aid = 1;
+  const absentSet = new Set(['3|' + dates[1], '8|' + dates[0], '10|' + dates[2]]);
+  const lateSet = new Set(['5|' + dates[0], '11|' + dates[3], '2|' + dates[2]]);
+  for (const e of enrollments) {
+    for (const d of dates) {
+      let status = 'Present';
+      if (absentSet.has(e.studentId + '|' + d)) status = 'Absent';
+      else if (lateSet.has(e.studentId + '|' + d)) status = 'Late';
+      attendance.push({ id: aid++, studentEnrollmentId: e.id, date: d, status, notes: '', recordedByTeacherId: 1 });
+    }
+  }
+  return {
+    users: [
+      { id: 1, email: 'admin@school.local', password: 'Admin123!', role: 'Admin', fullName: 'School Admin', linkedId: null },
+      { id: 2, email: 'ahmed@school.local', password: 'Teacher123!', role: 'Teacher', fullName: 'Ahmed Hassan', linkedId: 1 },
+      { id: 3, email: 'sara@school.local', password: 'Teacher123!', role: 'Teacher', fullName: 'Sara Ali', linkedId: 2 },
+      { id: 4, email: 'omar@school.local', password: 'Teacher123!', role: 'Teacher', fullName: 'Omar Khaled', linkedId: 3 },
+      { id: 5, email: 'student1@school.local', password: 'Student123!', role: 'Student', fullName: 'Adam Mohamed', linkedId: 1 },
+      { id: 6, email: 'parent1@school.local', password: 'Parent123!', role: 'Parent', fullName: 'Mohamed Ali', linkedId: 1 },
+      { id: 7, email: 'parent2@school.local', password: 'Parent123!', role: 'Parent', fullName: 'Hala Mostafa', linkedId: 2 },
+    ],
+    academicYears: [
+      { id: 1, name: '2025-2026', startDate: '2025-09-01', endDate: '2026-06-30', status: 'Active' },
+      { id: 2, name: '2026-2027', startDate: '2026-09-01', endDate: '2027-06-30', status: 'Planned' },
+    ],
+    stages: [
+      { id: 1, name: 'Primary', isActive: true },
+      { id: 2, name: 'Preparatory', isActive: true },
+      { id: 3, name: 'Secondary', isActive: true },
+    ],
+    gradeLevels: [
+      { id: 1, name: 'Grade 1', stageId: 1, isActive: true },
+      { id: 2, name: 'Grade 2', stageId: 1, isActive: true },
+      { id: 3, name: 'Grade 3', stageId: 1, isActive: true },
+      { id: 4, name: 'Grade 4', stageId: 1, isActive: true },
+      { id: 5, name: 'Grade 5', stageId: 1, isActive: true },
+      { id: 6, name: 'Grade 6', stageId: 1, isActive: true },
+      { id: 7, name: 'Grade 7', stageId: 2, isActive: true },
+      { id: 8, name: 'Grade 8', stageId: 2, isActive: true },
+      { id: 9, name: 'Grade 9', stageId: 2, isActive: true },
+      { id: 10, name: 'Grade 10', stageId: 3, isActive: true },
+      { id: 11, name: 'Grade 11', stageId: 3, isActive: true },
+      { id: 12, name: 'Grade 12', stageId: 3, isActive: true },
+    ],
+    subjects: [
+      { id: 1, name: 'Mathematics', isActive: true },
+      { id: 2, name: 'English', isActive: true },
+      { id: 3, name: 'Arabic', isActive: true },
+      { id: 4, name: 'Science', isActive: true },
+      { id: 5, name: 'History', isActive: true },
+    ],
+    gradeSubjects: [
+      { id: 1, subjectId: 1, gradeLevelId: 1, academicYearId: 1 },
+      { id: 2, subjectId: 2, gradeLevelId: 1, academicYearId: 1 },
+      { id: 3, subjectId: 3, gradeLevelId: 1, academicYearId: 1 },
+      { id: 4, subjectId: 4, gradeLevelId: 1, academicYearId: 1 },
+      { id: 5, subjectId: 1, gradeLevelId: 2, academicYearId: 1 },
+      { id: 6, subjectId: 2, gradeLevelId: 2, academicYearId: 1 },
+      { id: 7, subjectId: 3, gradeLevelId: 2, academicYearId: 1 },
+      { id: 8, subjectId: 4, gradeLevelId: 2, academicYearId: 1 },
+      { id: 9, subjectId: 5, gradeLevelId: 2, academicYearId: 1 },
+      { id: 10, subjectId: 1, gradeLevelId: 3, academicYearId: 1 },
+      { id: 11, subjectId: 2, gradeLevelId: 3, academicYearId: 1 },
+      { id: 12, subjectId: 3, gradeLevelId: 3, academicYearId: 1 },
+      { id: 13, subjectId: 4, gradeLevelId: 3, academicYearId: 1 },
+      { id: 14, subjectId: 5, gradeLevelId: 3, academicYearId: 1 },
+    ],
+    students,
+    parents: [
+      { id: 1, fullName: 'Mohamed Ali', phoneNumber: '01020000001', email: 'parent1@school.local', address: '12 Nile St, Tanta' },
+      { id: 2, fullName: 'Hala Mostafa', phoneNumber: '01020000002', email: 'parent2@school.local', address: '21 Garden Ave, Tanta' },
+    ],
+    studentParents: [
+      { id: 1, studentId: 1, parentId: 1, relationshipType: 'Father', isPrimaryContact: true, canReceiveNotifications: true },
+      { id: 2, studentId: 2, parentId: 1, relationshipType: 'Father', isPrimaryContact: true, canReceiveNotifications: true },
+      { id: 3, studentId: 4, parentId: 2, relationshipType: 'Mother', isPrimaryContact: true, canReceiveNotifications: true },
+      { id: 4, studentId: 6, parentId: 2, relationshipType: 'Mother', isPrimaryContact: true, canReceiveNotifications: true },
+    ],
+    teachers: [
+      { id: 1, fullName: 'Ahmed Hassan', address: '4 Teachers St, Tanta', phoneNumber: '01030000001', hireDate: '2020-09-01', isActive: true },
+      { id: 2, fullName: 'Sara Ali', address: '9 Flower St, Tanta', phoneNumber: '01030000002', hireDate: '2021-09-01', isActive: true },
+      { id: 3, fullName: 'Omar Khaled', address: '14 River Rd, Tanta', phoneNumber: '01030000003', hireDate: '2022-09-01', isActive: true },
+    ],
+    classes: [
+      { id: 1, name: '1A', capacity: 30, academicYearId: 1, gradeLevelId: 1, isActive: true },
+      { id: 2, name: '1B', capacity: 30, academicYearId: 1, gradeLevelId: 1, isActive: true },
+      { id: 3, name: '2A', capacity: 25, academicYearId: 1, gradeLevelId: 2, isActive: true },
+    ],
+    enrollments,
+    assignments: [
+      { id: 1, teacherId: 1, classId: 1, gradeSubjectId: 1, assignedDate: '2025-09-01', endDate: null, isActive: true },
+      { id: 2, teacherId: 1, classId: 2, gradeSubjectId: 1, assignedDate: '2025-09-01', endDate: null, isActive: true },
+      { id: 3, teacherId: 2, classId: 1, gradeSubjectId: 2, assignedDate: '2025-09-01', endDate: null, isActive: true },
+      { id: 4, teacherId: 2, classId: 3, gradeSubjectId: 6, assignedDate: '2025-09-01', endDate: null, isActive: true },
+      { id: 5, teacherId: 3, classId: 1, gradeSubjectId: 4, assignedDate: '2025-09-01', endDate: null, isActive: true },
+      { id: 6, teacherId: 3, classId: 3, gradeSubjectId: 8, assignedDate: '2025-09-01', endDate: null, isActive: true },
+    ],
+    attendance,
+    assessments: [
+      { id: 1, name: 'Math Quiz 1', gradeSubjectId: 1, classId: 1, assessmentDate: dates[1], maxScore: 20 },
+      { id: 2, name: 'English Test 1', gradeSubjectId: 2, classId: 1, assessmentDate: dates[2], maxScore: 30 },
+    ],
+    grades: [
+      { id: 1, assessmentId: 1, studentEnrollmentId: 1, score: 18, notes: '' },
+      { id: 2, assessmentId: 1, studentEnrollmentId: 2, score: 16, notes: '' },
+      { id: 3, assessmentId: 1, studentEnrollmentId: 3, score: 12, notes: '' },
+      { id: 4, assessmentId: 1, studentEnrollmentId: 4, score: 20, notes: '' },
+      { id: 5, assessmentId: 1, studentEnrollmentId: 5, score: 15, notes: '' },
+      { id: 6, assessmentId: 1, studentEnrollmentId: 6, score: 19, notes: '' },
+      { id: 7, assessmentId: 2, studentEnrollmentId: 1, score: 27, notes: '' },
+      { id: 8, assessmentId: 2, studentEnrollmentId: 2, score: 25, notes: '' },
+      { id: 9, assessmentId: 2, studentEnrollmentId: 4, score: 29, notes: '' },
+      { id: 10, assessmentId: 2, studentEnrollmentId: 6, score: 24, notes: '' },
+    ],
+    timetable: [
+      { id: 1, classId: 1, gradeSubjectId: 1, teacherId: 1, dayOfWeek: 'Monday', startTime: '08:00', endTime: '08:45', room: 'Room 101' },
+      { id: 2, classId: 1, gradeSubjectId: 2, teacherId: 2, dayOfWeek: 'Monday', startTime: '09:00', endTime: '09:45', room: 'Room 101' },
+      { id: 3, classId: 1, gradeSubjectId: 4, teacherId: 3, dayOfWeek: 'Tuesday', startTime: '08:00', endTime: '08:45', room: 'Lab 1' },
+      { id: 4, classId: 1, gradeSubjectId: 1, teacherId: 1, dayOfWeek: 'Wednesday', startTime: '08:00', endTime: '08:45', room: 'Room 101' },
+      { id: 5, classId: 1, gradeSubjectId: 2, teacherId: 2, dayOfWeek: 'Thursday', startTime: '09:00', endTime: '09:45', room: 'Room 101' },
+      { id: 6, classId: 3, gradeSubjectId: 5, teacherId: 1, dayOfWeek: 'Monday', startTime: '10:00', endTime: '10:45', room: 'Room 201' },
+      { id: 7, classId: 3, gradeSubjectId: 6, teacherId: 2, dayOfWeek: 'Tuesday', startTime: '10:00', endTime: '10:45', room: 'Room 201' },
+      { id: 8, classId: 3, gradeSubjectId: 8, teacherId: 3, dayOfWeek: 'Wednesday', startTime: '10:00', endTime: '10:45', room: 'Lab 1' },
+    ],
+    announcements: [
+      { id: 1, title: 'Welcome to 2025-2026', body: 'Welcome to the new academic year. Classes start on September 1st. Please check your timetable.', targetRole: 'All', createdAt: '2025-08-28' },
+      { id: 2, title: 'Parent-Teacher Meeting', body: 'The first parent-teacher meeting is on Thursday at 4:00 PM in the main hall.', targetRole: 'Parent', createdAt: '2025-09-05' },
+      { id: 3, title: 'Science Fair', body: 'Students of Grade 1 and 2 can register for the science fair before the end of this month.', targetRole: 'All', createdAt: '2025-09-08' },
+    ],
+  };
+}
+
+// ---------------------------------------------------------------- store
+let store;
+try {
+  store = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
+} catch (e) {
+  store = seed();
+  fs.writeFileSync(DATA_FILE, JSON.stringify(store, null, 2));
+}
+function save() { fs.writeFileSync(DATA_FILE, JSON.stringify(store, null, 2)); }
+function nextId(list) { return list.reduce((m, x) => Math.max(m, x.id), 0) + 1; }
+function find(list, id) { return list.find((x) => x.id === Number(id)); }
+
+// ---------------------------------------------------------------- http utils
+function send(res, status, payload) {
+  const body = JSON.stringify(payload);
+  res.writeHead(status, {
+    'Content-Type': 'application/json',
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+  });
+  res.end(body);
+}
+const ok = (data) => ({ isSuccess: true, data });
+const fail = (code, message) => ({ isSuccess: false, error: { code, message } });
+class ApiError extends Error { constructor(status, code, message) { super(message); this.status = status; this.code = code; } }
+const bad = (code, message, status = 400) => { throw new ApiError(status, code, message); };
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let raw = '';
+    req.on('data', (c) => { raw += c; if (raw.length > 1e6) req.destroy(); });
+    req.on('end', () => {
+      if (!raw) return resolve({});
+      try { resolve(JSON.parse(raw)); } catch (e) { reject(new ApiError(400, 'INVALID_JSON', 'Request body is not valid JSON.')); }
+    });
+    req.on('error', reject);
+  });
+}
+
+// ---------------------------------------------------------------- auth
+function makeToken(user) {
+  return Buffer.from(JSON.stringify({ email: user.email, role: user.role, linkedId: user.linkedId, fullName: user.fullName })).toString('base64');
+}
+function authUser(req) {
+  const h = req.headers.authorization || '';
+  const m = h.match(/^Bearer\s+(.+)$/);
+  if (!m) return null;
+  try {
+    const payload = JSON.parse(Buffer.from(m[1], 'base64').toString('utf8'));
+    const u = store.users.find((x) => x.email === payload.email && x.role === payload.role);
+    return u ? { email: u.email, role: u.role, linkedId: u.linkedId, fullName: u.fullName } : null;
+  } catch (e) { return null; }
+}
+function requireAuth(req) {
+  const u = authUser(req);
+  if (!u) bad('UNAUTHORIZED', 'You must log in first.', 401);
+  return u;
+}
+function requireRole(req, ...roles) {
+  const u = requireAuth(req);
+  if (!roles.includes(u.role)) bad('FORBIDDEN', 'Your role (' + u.role + ') cannot do this. The backend enforces role permissions.', 403);
+  return u;
+}
+function publicUser(u) { return { email: u.email, role: u.role, fullName: u.fullName, linkedId: u.linkedId }; }
+
+// ---------------------------------------------------------------- handlers
+function getByIdOr404(list, id, label) {
+  const item = find(list, id);
+  if (!item) bad('NOT_FOUND', label + ' not found.', 404);
+  return item;
+}
+function listHandler(list) {
+  return (req, q) => {
+    let items = [...list];
+    for (const [k, v] of Object.entries(q)) {
+      if (v === '' || v === undefined) continue;
+      items = items.filter((x) => String(x[k]) === String(v));
+    }
+    return ok(items);
+  };
+}
+function getOneHandler(list, label) {
+  return (req, q, id) => ok(getByIdOr404(list, id, label));
+}
+function deleteHandler(list, label, guard) {
+  return (req, q, id) => {
+    const item = getByIdOr404(list, id, label);
+    if (guard) guard(item);
+    const i = list.indexOf(item);
+    list.splice(i, 1);
+    save();
+    return ok({ deleted: true, id: item.id });
+  };
+}
+
+// --- Academic years (one Active year; endDate > startDate; unique name)
+function createYear(b) {
+  if (!b.name || !b.startDate || !b.endDate) bad('VALIDATION', 'Name, start date and end date are required.');
+  if (b.endDate <= b.startDate) bad('VALIDATION', 'End date must be after start date.');
+  if (store.academicYears.some((y) => y.name.toLowerCase() === String(b.name).toLowerCase())) bad('VALIDATION', 'An academic year with this name already exists.');
+  const status = b.status || 'Planned';
+  if (status === 'Active') store.academicYears.forEach((y) => { if (y.status === 'Active') y.status = 'Completed'; });
+  const y = { id: nextId(store.academicYears), name: b.name, startDate: b.startDate, endDate: b.endDate, status };
+  store.academicYears.push(y); save();
+  return ok(y);
+}
+function updateYear(id, b) {
+  const y = getByIdOr404(store.academicYears, id, 'Academic year');
+  if (b.name && store.academicYears.some((x) => x.id !== y.id && x.name.toLowerCase() === String(b.name).toLowerCase())) bad('VALIDATION', 'An academic year with this name already exists.');
+  const start = b.startDate || y.startDate, end = b.endDate || y.endDate;
+  if (end <= start) bad('VALIDATION', 'End date must be after start date.');
+  const linked = store.classes.some((c) => c.academicYearId === y.id) || store.enrollments.some((e) => e.academicYearId === y.id);
+  if (linked && (b.startDate || b.endDate)) bad('BUSINESS_RULE', 'This year is linked to classes or students, so its dates cannot be changed.');
+  if (b.status === 'Active' && y.status !== 'Active') store.academicYears.forEach((x) => { if (x.id !== y.id && x.status === 'Active') x.status = 'Completed'; });
+  Object.assign(y, { name: b.name ?? y.name, startDate: start, endDate: end, status: b.status ?? y.status });
+  save();
+  return ok(y);
+}
+
+// --- Stages & grade levels
+function createStage(b) {
+  if (!b.name) bad('VALIDATION', 'Stage name is required.');
+  if (store.stages.some((s) => s.name.toLowerCase() === String(b.name).toLowerCase())) bad('VALIDATION', 'A stage with this name already exists.');
+  const s = { id: nextId(store.stages), name: b.name, isActive: b.isActive !== false };
+  store.stages.push(s); save();
+  return ok(s);
+}
+function updateStage(id, b) {
+  const s = getByIdOr404(store.stages, id, 'Stage');
+  if (b.name) s.name = b.name;
+  if (b.isActive !== undefined) s.isActive = !!b.isActive;
+  save();
+  return ok(s);
+}
+function createGradeLevel(b) {
+  if (!b.name || !b.stageId) bad('VALIDATION', 'Grade name and stage are required.');
+  getByIdOr404(store.stages, b.stageId, 'Stage');
+  if (store.gradeLevels.some((g) => g.stageId === Number(b.stageId) && g.name.toLowerCase() === String(b.name).toLowerCase())) bad('VALIDATION', 'This grade name already exists in this stage.');
+  const g = { id: nextId(store.gradeLevels), name: b.name, stageId: Number(b.stageId), isActive: b.isActive !== false };
+  store.gradeLevels.push(g); save();
+  return ok(g);
+}
+function updateGradeLevel(id, b) {
+  const g = getByIdOr404(store.gradeLevels, id, 'Grade level');
+  if (b.name) g.name = b.name;
+  if (b.stageId) g.stageId = Number(b.stageId);
+  if (b.isActive !== undefined) g.isActive = !!b.isActive;
+  save();
+  return ok(g);
+}
+
+// --- Subjects & grade subjects
+function createSubject(b) {
+  if (!b.name) bad('VALIDATION', 'Subject name is required.');
+  if (store.subjects.some((s) => s.name.toLowerCase() === String(b.name).toLowerCase())) bad('VALIDATION', 'A subject with this name already exists.');
+  const s = { id: nextId(store.subjects), name: b.name, isActive: b.isActive !== false };
+  store.subjects.push(s); save();
+  return ok(s);
+}
+function updateSubject(id, b) {
+  const s = getByIdOr404(store.subjects, id, 'Subject');
+  if (b.name) s.name = b.name;
+  if (b.isActive !== undefined) s.isActive = !!b.isActive;
+  save();
+  return ok(s);
+}
+function createGradeSubject(b) {
+  getByIdOr404(store.subjects, b.subjectId, 'Subject');
+  getByIdOr404(store.gradeLevels, b.gradeLevelId, 'Grade level');
+  getByIdOr404(store.academicYears, b.academicYearId, 'Academic year');
+  if (store.gradeSubjects.some((x) => x.subjectId === Number(b.subjectId) && x.gradeLevelId === Number(b.gradeLevelId) && x.academicYearId === Number(b.academicYearId))) bad('VALIDATION', 'This subject is already assigned to this grade in this year.');
+  const gs = { id: nextId(store.gradeSubjects), subjectId: Number(b.subjectId), gradeLevelId: Number(b.gradeLevelId), academicYearId: Number(b.academicYearId) };
+  store.gradeSubjects.push(gs); save();
+  return ok(gs);
+}
+
+// --- Students
+function createStudent(b) {
+  if (!b.fullName || !b.dateOfBirth || !b.gender) bad('VALIDATION', 'Full name, date of birth and gender are required.');
+  const s = { id: nextId(store.students), fullName: b.fullName, dateOfBirth: b.dateOfBirth, gender: b.gender, address: b.address || '', phoneNumber: b.phoneNumber || '', isActive: b.isActive !== false };
+  store.students.push(s); save();
+  return ok(s);
+}
+function updateStudent(id, b) {
+  const s = getByIdOr404(store.students, id, 'Student');
+  Object.assign(s, { fullName: b.fullName ?? s.fullName, dateOfBirth: b.dateOfBirth ?? s.dateOfBirth, gender: b.gender ?? s.gender, address: b.address ?? s.address, phoneNumber: b.phoneNumber ?? s.phoneNumber, isActive: b.isActive !== undefined ? !!b.isActive : s.isActive });
+  save();
+  return ok(s);
+}
+
+// --- Parents
+function createParent(b) {
+  if (!b.fullName || !b.phoneNumber) bad('VALIDATION', 'Full name and phone number are required.');
+  const p = { id: nextId(store.parents), fullName: b.fullName, phoneNumber: b.phoneNumber, email: b.email || '', address: b.address || '' };
+  store.parents.push(p); save();
+  return ok(p);
+}
+function updateParent(id, b) {
+  const p = getByIdOr404(store.parents, id, 'Parent');
+  Object.assign(p, { fullName: b.fullName ?? p.fullName, phoneNumber: b.phoneNumber ?? p.phoneNumber, email: b.email ?? p.email, address: b.address ?? p.address });
+  save();
+  return ok(p);
+}
+function linkParent(b) {
+  getByIdOr404(store.students, b.studentId, 'Student');
+  getByIdOr404(store.parents, b.parentId, 'Parent');
+  if (store.studentParents.some((x) => x.studentId === Number(b.studentId) && x.parentId === Number(b.parentId))) bad('VALIDATION', 'This parent is already linked to this student.');
+  const link = { id: nextId(store.studentParents), studentId: Number(b.studentId), parentId: Number(b.parentId), relationshipType: b.relationshipType || 'Parent', isPrimaryContact: !!b.isPrimaryContact, canReceiveNotifications: b.canReceiveNotifications !== false };
+  store.studentParents.push(link); save();
+  return ok(link);
+}
+
+// --- Teachers (phone unique)
+function createTeacher(b) {
+  if (!b.fullName || !b.phoneNumber) bad('VALIDATION', 'Full name and phone number are required.');
+  if (store.teachers.some((t) => t.phoneNumber === b.phoneNumber)) bad('VALIDATION', 'This phone number is already used by another teacher.');
+  const t = { id: nextId(store.teachers), fullName: b.fullName, address: b.address || '', phoneNumber: b.phoneNumber, hireDate: b.hireDate || new Date().toISOString().slice(0, 10), isActive: b.isActive !== false };
+  store.teachers.push(t); save();
+  return ok(t);
+}
+function updateTeacher(id, b) {
+  const t = getByIdOr404(store.teachers, id, 'Teacher');
+  if (b.phoneNumber && store.teachers.some((x) => x.id !== t.id && x.phoneNumber === b.phoneNumber)) bad('VALIDATION', 'This phone number is already used by another teacher.');
+  Object.assign(t, { fullName: b.fullName ?? t.fullName, address: b.address ?? t.address, phoneNumber: b.phoneNumber ?? t.phoneNumber, hireDate: b.hireDate ?? t.hireDate, isActive: b.isActive !== undefined ? !!b.isActive : t.isActive });
+  save();
+  return ok(t);
+}
+
+// --- Classes
+function activeYear() { return store.academicYears.find((y) => y.status === 'Active'); }
+function createClass(b) {
+  if (!b.name || !b.capacity || !b.academicYearId || !b.gradeLevelId) bad('VALIDATION', 'Name, capacity, academic year and grade level are required.');
+  if (Number(b.capacity) <= 0) bad('VALIDATION', 'Capacity must be greater than zero.');
+  const year = getByIdOr404(store.academicYears, b.academicYearId, 'Academic year');
+  getByIdOr404(store.gradeLevels, b.gradeLevelId, 'Grade level');
+  if (year.status === 'Cancelled' || year.status === 'Completed') bad('BUSINESS_RULE', 'You cannot create a class in a ' + year.status.toLowerCase() + ' academic year.');
+  if (store.classes.some((c) => c.academicYearId === Number(b.academicYearId) && c.gradeLevelId === Number(b.gradeLevelId) && c.name.toLowerCase() === String(b.name).toLowerCase())) bad('VALIDATION', 'A class with this name already exists in this grade and year.');
+  const c = { id: nextId(store.classes), name: b.name, capacity: Number(b.capacity), academicYearId: Number(b.academicYearId), gradeLevelId: Number(b.gradeLevelId), isActive: b.isActive !== false };
+  store.classes.push(c); save();
+  return ok(c);
+}
+function updateClass(id, b) {
+  const c = getByIdOr404(store.classes, id, 'Class');
+  if (b.capacity !== undefined && Number(b.capacity) <= 0) bad('VALIDATION', 'Capacity must be greater than zero.');
+  const enrolled = store.enrollments.filter((e) => e.classId === c.id && e.status === 'Active').length;
+  if (b.capacity !== undefined && Number(b.capacity) < enrolled) bad('BUSINESS_RULE', 'Capacity cannot be smaller than the ' + enrolled + ' students already enrolled.');
+  Object.assign(c, { name: b.name ?? c.name, capacity: b.capacity !== undefined ? Number(b.capacity) : c.capacity, academicYearId: b.academicYearId !== undefined ? Number(b.academicYearId) : c.academicYearId, gradeLevelId: b.gradeLevelId !== undefined ? Number(b.gradeLevelId) : c.gradeLevelId, isActive: b.isActive !== undefined ? !!b.isActive : c.isActive });
+  save();
+  return ok(c);
+}
+
+// --- Enrollments (one active per student per year; capacity; year must match class)
+function createEnrollment(b) {
+  const student = getByIdOr404(store.students, b.studentId, 'Student');
+  const cls = getByIdOr404(store.classes, b.classId, 'Class');
+  const year = getByIdOr404(store.academicYears, b.academicYearId || cls.academicYearId, 'Academic year');
+  if (!student.isActive) bad('BUSINESS_RULE', 'This student is inactive.');
+  if (year.status === 'Cancelled') bad('BUSINESS_RULE', 'You cannot enroll students in a cancelled academic year.');
+  if (cls.academicYearId !== year.id) bad('BUSINESS_RULE', 'The class belongs to a different academic year than the enrollment year.');
+  if (store.enrollments.some((e) => e.studentId === student.id && e.academicYearId === year.id && e.status === 'Active')) bad('BUSINESS_RULE', 'This student already has an active enrollment in this academic year.');
+  const count = store.enrollments.filter((e) => e.classId === cls.id && e.status === 'Active').length;
+  if (count >= cls.capacity) bad('BUSINESS_RULE', 'Class ' + cls.name + ' is full (' + cls.capacity + ' students).');
+  const e = { id: nextId(store.enrollments), studentId: student.id, classId: cls.id, academicYearId: year.id, enrollmentDate: b.enrollmentDate || new Date().toISOString().slice(0, 10), status: 'Active' };
+  store.enrollments.push(e); save();
+  return ok(e);
+}
+function transferEnrollment(id, b) {
+  const e = getByIdOr404(store.enrollments, id, 'Enrollment');
+  const cls = getByIdOr404(store.classes, b.classId, 'Class');
+  if (cls.academicYearId !== e.academicYearId) bad('BUSINESS_RULE', 'The new class belongs to a different academic year.');
+  const count = store.enrollments.filter((x) => x.classId === cls.id && x.status === 'Active').length;
+  if (count >= cls.capacity) bad('BUSINESS_RULE', 'Class ' + cls.name + ' is full (' + cls.capacity + ' students).');
+  e.status = 'Transferred';
+  const ne = { id: nextId(store.enrollments), studentId: e.studentId, classId: cls.id, academicYearId: e.academicYearId, enrollmentDate: new Date().toISOString().slice(0, 10), status: 'Active' };
+  store.enrollments.push(ne); save();
+  return ok(ne);
+}
+
+// --- Teaching assignments
+function createAssignment(b) {
+  getByIdOr404(store.teachers, b.teacherId, 'Teacher');
+  const cls = getByIdOr404(store.classes, b.classId, 'Class');
+  const gs = getByIdOr404(store.gradeSubjects, b.gradeSubjectId, 'Grade subject');
+  if (gs.gradeLevelId !== cls.gradeLevelId || gs.academicYearId !== cls.academicYearId) bad('BUSINESS_RULE', 'This subject is not assigned to the grade and year of this class.');
+  if (store.assignments.some((a) => a.teacherId === Number(b.teacherId) && a.classId === Number(b.classId) && a.gradeSubjectId === Number(b.gradeSubjectId) && a.isActive)) bad('BUSINESS_RULE', 'This teacher already has an active assignment for this class and subject.');
+  const a = { id: nextId(store.assignments), teacherId: Number(b.teacherId), classId: Number(b.classId), gradeSubjectId: Number(b.gradeSubjectId), assignedDate: b.assignedDate || new Date().toISOString().slice(0, 10), endDate: b.endDate || null, isActive: true };
+  store.assignments.push(a); save();
+  return ok(a);
+}
+function updateAssignment(id, b) {
+  const a = getByIdOr404(store.assignments, id, 'Assignment');
+  if (b.isActive === false && a.isActive) { a.isActive = false; a.endDate = new Date().toISOString().slice(0, 10); }
+  else if (b.isActive === true) a.isActive = true;
+  if (b.endDate !== undefined) a.endDate = b.endDate;
+  save();
+  return ok(a);
+}
+
+// --- Attendance (one record per enrollment per day; teacher only own classes)
+function teacherOwnsClass(user, classId) {
+  if (user.role === 'Admin') return true;
+  if (user.role !== 'Teacher') return false;
+  return store.assignments.some((a) => a.teacherId === user.linkedId && a.classId === classId && a.isActive);
+}
+function createAttendance(req, b) {
+  const user = requireAuth(req);
+  const enr = getByIdOr404(store.enrollments, b.studentEnrollmentId, 'Enrollment');
+  if (enr.status !== 'Active') bad('BUSINESS_RULE', 'This enrollment is not active.');
+  if (!teacherOwnsClass(user, enr.classId) && user.role !== 'Admin') bad('FORBIDDEN', 'You can only record attendance for classes assigned to you.', 403);
+  if (!b.date) bad('VALIDATION', 'Date is required.');
+  if (!['Present', 'Absent', 'Late', 'Excused'].includes(b.status)) bad('VALIDATION', 'Status must be Present, Absent, Late or Excused.');
+  if (store.attendance.some((a) => a.studentEnrollmentId === enr.id && a.date === b.date)) bad('BUSINESS_RULE', 'Attendance for this student on ' + b.date + ' was already recorded.');
+  const a = { id: nextId(store.attendance), studentEnrollmentId: enr.id, date: b.date, status: b.status, notes: b.notes || '', recordedByTeacherId: user.role === 'Teacher' ? user.linkedId : (b.recordedByTeacherId || null) };
+  store.attendance.push(a); save();
+  return ok(a);
+}
+function updateAttendance(req, id, b) {
+  const user = requireAuth(req);
+  const a = getByIdOr404(store.attendance, id, 'Attendance record');
+  const enr = getByIdOr404(store.enrollments, a.studentEnrollmentId, 'Enrollment');
+  if (!teacherOwnsClass(user, enr.classId) && user.role !== 'Admin') bad('FORBIDDEN', 'You can only edit attendance for classes assigned to you.', 403);
+  if (b.status && !['Present', 'Absent', 'Late', 'Excused'].includes(b.status)) bad('VALIDATION', 'Status must be Present, Absent, Late or Excused.');
+  if (b.status) a.status = b.status;
+  if (b.notes !== undefined) a.notes = b.notes;
+  save();
+  return ok(a);
+}
+
+// --- Assessments & grades (score within 0..MaxScore; teacher only own class+subject)
+function createAssessment(req, b) {
+  const user = requireAuth(req);
+  if (!b.name || !b.gradeSubjectId || !b.classId || !b.assessmentDate || b.maxScore === undefined) bad('VALIDATION', 'Name, subject, class, date and max score are required.');
+  if (Number(b.maxScore) <= 0) bad('VALIDATION', 'Max score must be greater than zero.');
+  const cls = getByIdOr404(store.classes, b.classId, 'Class');
+  const gs = getByIdOr404(store.gradeSubjects, b.gradeSubjectId, 'Grade subject');
+  if (gs.gradeLevelId !== cls.gradeLevelId || gs.academicYearId !== cls.academicYearId) bad('BUSINESS_RULE', 'This subject is not assigned to the grade and year of this class.');
+  if (user.role === 'Teacher' && !store.assignments.some((a) => a.teacherId === user.linkedId && a.classId === cls.id && a.gradeSubjectId === gs.id && a.isActive)) bad('FORBIDDEN', 'You can only create assessments for subjects and classes assigned to you.', 403);
+  const a = { id: nextId(store.assessments), name: b.name, gradeSubjectId: Number(b.gradeSubjectId), classId: Number(b.classId), assessmentDate: b.assessmentDate, maxScore: Number(b.maxScore) };
+  store.assessments.push(a); save();
+  return ok(a);
+}
+function createGrade(req, b) {
+  const user = requireAuth(req);
+  const as = getByIdOr404(store.assessments, b.assessmentId, 'Assessment');
+  const enr = getByIdOr404(store.enrollments, b.studentEnrollmentId, 'Enrollment');
+  if (enr.classId !== as.classId) bad('BUSINESS_RULE', 'This student is not enrolled in the class of this assessment.');
+  if (user.role === 'Teacher' && !store.assignments.some((a) => a.teacherId === user.linkedId && a.classId === as.classId && a.gradeSubjectId === as.gradeSubjectId && a.isActive)) bad('FORBIDDEN', 'You can only enter grades for subjects and classes assigned to you.', 403);
+  if (b.score === undefined || b.score === null || Number(b.score) < 0) bad('VALIDATION', 'Score cannot be negative.');
+  if (Number(b.score) > as.maxScore) bad('VALIDATION', 'Score (' + b.score + ') cannot be greater than the max score (' + as.maxScore + ').');
+  const existing = store.grades.find((g) => g.assessmentId === as.id && g.studentEnrollmentId === enr.id);
+  if (existing) { existing.score = Number(b.score); if (b.notes !== undefined) existing.notes = b.notes; save(); return ok(existing); }
+  const g = { id: nextId(store.grades), assessmentId: as.id, studentEnrollmentId: enr.id, score: Number(b.score), notes: b.notes || '' };
+  store.grades.push(g); save();
+  return ok(g);
+}
+
+// --- Timetable (no teacher/class overlap on the same day)
+function minutes(t) { const [h, m] = t.split(':').map(Number); return h * 60 + m; }
+function overlaps(aStart, aEnd, bStart, bEnd) { return minutes(aStart) < minutes(bEnd) && minutes(bStart) < minutes(aEnd); }
+function createTimetable(b) {
+  if (!b.classId || !b.gradeSubjectId || !b.teacherId || !b.dayOfWeek || !b.startTime || !b.endTime) bad('VALIDATION', 'Class, subject, teacher, day, start and end time are required.');
+  if (minutes(b.endTime) <= minutes(b.startTime)) bad('VALIDATION', 'End time must be after start time.');
+  const cls = getByIdOr404(store.classes, b.classId, 'Class');
+  const gs = getByIdOr404(store.gradeSubjects, b.gradeSubjectId, 'Grade subject');
+  getByIdOr404(store.teachers, b.teacherId, 'Teacher');
+  if (!store.assignments.some((a) => a.teacherId === Number(b.teacherId) && a.classId === Number(b.classId) && a.gradeSubjectId === Number(b.gradeSubjectId) && a.isActive)) bad('BUSINESS_RULE', 'This lesson must be linked to a valid teaching assignment (teacher + class + subject).');
+  const sameDay = store.timetable.filter((t) => t.dayOfWeek === b.dayOfWeek);
+  if (sameDay.some((t) => t.teacherId === Number(b.teacherId) && overlaps(t.startTime, t.endTime, b.startTime, b.endTime))) bad('BUSINESS_RULE', 'This teacher already has a lesson at this time on ' + b.dayOfWeek + '.');
+  if (sameDay.some((t) => t.classId === Number(b.classId) && overlaps(t.startTime, t.endTime, b.startTime, b.endTime))) bad('BUSINESS_RULE', 'Class ' + cls.name + ' already has a lesson at this time on ' + b.dayOfWeek + '.');
+  const t = { id: nextId(store.timetable), classId: Number(b.classId), gradeSubjectId: Number(b.gradeSubjectId), teacherId: Number(b.teacherId), dayOfWeek: b.dayOfWeek, startTime: b.startTime, endTime: b.endTime, room: b.room || '' };
+  store.timetable.push(t); save();
+  return ok(t);
+}
+function updateTimetable(id, b) {
+  const t = getByIdOr404(store.timetable, id, 'Timetable entry');
+  const merged = { ...t, ...b };
+  const others = store.timetable.filter((x) => x.id !== t.id && x.dayOfWeek === merged.dayOfWeek);
+  if (others.some((x) => x.teacherId === Number(merged.teacherId) && overlaps(x.startTime, x.endTime, merged.startTime, merged.endTime))) bad('BUSINESS_RULE', 'This teacher already has a lesson at this time on ' + merged.dayOfWeek + '.');
+  if (others.some((x) => x.classId === Number(merged.classId) && overlaps(x.startTime, x.endTime, merged.startTime, merged.endTime))) bad('BUSINESS_RULE', 'This class already has a lesson at this time on ' + merged.dayOfWeek + '.');
+  Object.assign(t, merged);
+  save();
+  return ok(t);
+}
+
+// --- Announcements
+function createAnnouncement(b) {
+  if (!b.title || !b.body) bad('VALIDATION', 'Title and body are required.');
+  const a = { id: nextId(store.announcements), title: b.title, body: b.body, targetRole: b.targetRole || 'All', createdAt: new Date().toISOString().slice(0, 10) };
+  store.announcements.push(a); save();
+  return ok(a);
+}
+function updateAnnouncement(id, b) {
+  const a = getByIdOr404(store.announcements, id, 'Announcement');
+  Object.assign(a, { title: b.title ?? a.title, body: b.body ?? a.body, targetRole: b.targetRole ?? a.targetRole });
+  save();
+  return ok(a);
+}
+function visibleAnnouncements(user) {
+  return store.announcements.filter((a) => a.targetRole === 'All' || a.targetRole === user.role);
+}
+
+// ---------------------------------------------------------------- dashboards
+function attendancePct(records) {
+  if (!records.length) return null;
+  const present = records.filter((r) => r.status === 'Present' || r.status === 'Late').length;
+  return Math.round((present / records.length) * 100);
+}
+function dashboardAdmin() {
+  const year = activeYear();
+  const recent = [...store.enrollments].slice(-5).reverse().map((e) => {
+    const s = find(store.students, e.studentId), c = find(store.classes, e.classId);
+    return { text: (s ? s.fullName : 'Student') + ' enrolled in ' + (c ? c.name : 'a class'), date: e.enrollmentDate };
+  });
+  return ok({
+    totalStudents: store.students.filter((s) => s.isActive).length,
+    totalTeachers: store.teachers.filter((t) => t.isActive).length,
+    activeClasses: store.classes.filter((c) => c.isActive).length,
+    currentAcademicYear: year ? year.name : null,
+    attendanceRate: attendancePct(store.attendance),
+    recentActivities: recent,
+  });
+}
+function myClassesForTeacher(teacherId) {
+  const ids = [...new Set(store.assignments.filter((a) => a.teacherId === teacherId && a.isActive).map((a) => a.classId))];
+  return ids.map((id) => find(store.classes, id)).filter(Boolean);
+}
+function dashboardTeacher(user) {
+  const classes = myClassesForTeacher(user.linkedId);
+  const subjects = [...new Set(store.assignments.filter((a) => a.teacherId === user.linkedId && a.isActive).map((a) => find(store.gradeSubjects, a.gradeSubjectId))).filter(Boolean)]
+    .map((gs) => find(store.subjects, gs.subjectId)).filter(Boolean);
+  const todayName = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][new Date().getDay()];
+  const todaysSchedule = store.timetable.filter((t) => t.teacherId === user.linkedId && t.dayOfWeek === todayName);
+  const today = new Date().toISOString().slice(0, 10);
+  const attendanceTasks = classes.map((c) => {
+    const enrIds = store.enrollments.filter((e) => e.classId === c.id && e.status === 'Active').map((e) => e.id);
+    const done = store.attendance.some((a) => enrIds.includes(a.studentEnrollmentId) && a.date === today);
+    return { classId: c.id, className: c.name, date: today, recorded: done };
+  });
+  return ok({ myClasses: classes, mySubjects: subjects, todaysSchedule, attendanceTasks });
+}
+function studentEnrollment(studentId) {
+  return store.enrollments.find((e) => e.studentId === studentId && e.status === 'Active');
+}
+function dashboardStudent(user) {
+  const student = find(store.students, user.linkedId);
+  const enr = studentEnrollment(user.linkedId);
+  const cls = enr ? find(store.classes, enr.classId) : null;
+  const gradeSubjects = cls ? store.gradeSubjects.filter((gs) => gs.gradeLevelId === cls.gradeLevelId && gs.academicYearId === cls.academicYearId) : [];
+  const mySubjects = gradeSubjects.map((gs) => find(store.subjects, gs.subjectId)).filter(Boolean);
+  const myAttendance = enr ? store.attendance.filter((a) => a.studentEnrollmentId === enr.id) : [];
+  const myGrades = enr ? store.grades.filter((g) => g.studentEnrollmentId === enr.id).map((g) => ({ ...g, assessment: find(store.assessments, g.assessmentId) })) : [];
+  const myTimetable = cls ? store.timetable.filter((t) => t.classId === cls.id) : [];
+  return ok({ student, myClass: cls, mySubjects, attendanceRate: attendancePct(myAttendance), myGrades, myTimetable });
+}
+function dashboardParent(user) {
+  const links = store.studentParents.filter((l) => l.parentId === user.linkedId);
+  const children = links.map((l) => {
+    const s = find(store.students, l.studentId);
+    const enr = studentEnrollment(l.studentId);
+    const cls = enr ? find(store.classes, enr.classId) : null;
+    const att = enr ? store.attendance.filter((a) => a.studentEnrollmentId === enr.id) : [];
+    const grades = enr ? store.grades.filter((g) => g.studentEnrollmentId === enr.id).map((g) => ({ ...g, assessment: find(store.assessments, g.assessmentId) })) : [];
+    const timetable = cls ? store.timetable.filter((t) => t.classId === cls.id) : [];
+    return { student: s, relationshipType: l.relationshipType, myClass: cls, attendanceRate: attendancePct(att), grades, timetable };
+  });
+  return ok({ children });
+}
+
+// ---------------------------------------------------------------- reports
+function reportAttendance() {
+  return ok(store.classes.map((c) => {
+    const enrIds = store.enrollments.filter((e) => e.classId === c.id).map((e) => e.id);
+    const recs = store.attendance.filter((a) => enrIds.includes(a.studentEnrollmentId));
+    return { classId: c.id, className: c.name, totalRecords: recs.length, present: recs.filter((r) => r.status === 'Present').length, absent: recs.filter((r) => r.status === 'Absent').length, late: recs.filter((r) => r.status === 'Late').length, excused: recs.filter((r) => r.status === 'Excused').length, attendanceRate: attendancePct(recs) };
+  }));
+}
+function reportGrades() {
+  return ok(store.subjects.map((s) => {
+    const gsIds = store.gradeSubjects.filter((gs) => gs.subjectId === s.id).map((gs) => gs.id);
+    const asIds = store.assessments.filter((a) => gsIds.includes(a.gradeSubjectId)).map((a) => a.id);
+    const gs = store.grades.filter((g) => asIds.includes(g.assessmentId));
+    const avg = gs.length ? Math.round((gs.reduce((sum, g) => sum + g.score, 0) / gs.length) * 10) / 10 : null;
+    const max = gs.length ? Math.max(...store.assessments.filter((a) => asIds.includes(a.id)).map((a) => a.maxScore)) : null;
+    return { subjectId: s.id, subjectName: s.name, gradesCount: gs.length, averageScore: avg, maxScore: max };
+  }));
+}
+
+// ---------------------------------------------------------------- router
+const routes = [];
+function route(method, pattern, handler) {
+  const parts = pattern.split('/').filter(Boolean);
+  routes.push({ method, parts, handler });
+}
+function matchRoute(method, pathname) {
+  const parts = pathname.split('/').filter(Boolean);
+  for (const r of routes) {
+    if (r.method !== method || r.parts.length !== parts.length) continue;
+    const params = {};
+    let okMatch = true;
+    for (let i = 0; i < parts.length; i++) {
+      if (r.parts[i].startsWith(':')) params[r.parts[i].slice(1)] = parts[i];
+      else if (r.parts[i] !== parts[i]) { okMatch = false; break; }
+    }
+    if (okMatch) return { handler: r.handler, params };
+  }
+  return null;
+}
+
+// Public
+route('GET', '/api/health', () => ok({ status: 'ok', service: 'school-management-demo-api' }));
+route('POST', '/api/auth/login', (req, q, p, b) => {
+  const u = store.users.find((x) => x.email === String(b.email || '').toLowerCase() && x.password === b.password);
+  if (!u) bad('INVALID_CREDENTIALS', 'Wrong email or password.', 401);
+  return ok({ token: makeToken(u), user: publicUser(u) });
+});
+route('GET', '/api/auth/me', (req) => ok(publicUser(requireAuth(req))));
+
+// Academic years
+route('GET', '/api/academic-years', (req) => { requireAuth(req); return listHandler(store.academicYears)(req, {}); });
+route('GET', '/api/academic-years/:id', (req, q, p) => { requireAuth(req); return ok(getByIdOr404(store.academicYears, p.id, 'Academic year')); });
+route('POST', '/api/academic-years', (req, q, p, b) => { requireRole(req, 'Admin'); return createYear(b); });
+route('PUT', '/api/academic-years/:id', (req, q, p, b) => { requireRole(req, 'Admin'); return updateYear(p.id, b); });
+route('DELETE', '/api/academic-years/:id', (req, q, p) => { requireRole(req, 'Admin'); return deleteHandler(store.academicYears, 'Academic year', (y) => {
+  if (store.classes.some((c) => c.academicYearId === y.id) || store.enrollments.some((e) => e.academicYearId === y.id)) bad('BUSINESS_RULE', 'This year is linked to classes or students and cannot be deleted.');
+  if (y.status === 'Active') bad('BUSINESS_RULE', 'The active academic year cannot be deleted.');
+})(req, q, p.id); });
+
+// Stages
+route('GET', '/api/stages', (req) => { requireAuth(req); return listHandler(store.stages)(req, {}); });
+route('GET', '/api/stages/:id', (req, q, p) => { requireAuth(req); return ok(getByIdOr404(store.stages, p.id, 'Stage')); });
+route('POST', '/api/stages', (req, q, p, b) => { requireRole(req, 'Admin'); return createStage(b); });
+route('PUT', '/api/stages/:id', (req, q, p, b) => { requireRole(req, 'Admin'); return updateStage(p.id, b); });
+route('DELETE', '/api/stages/:id', (req, q, p) => { requireRole(req, 'Admin'); return deleteHandler(store.stages, 'Stage', (s) => {
+  if (store.gradeLevels.some((g) => g.stageId === s.id)) bad('BUSINESS_RULE', 'This stage has grade levels and cannot be deleted.');
+})(req, q, p.id); });
+
+// Grade levels
+route('GET', '/api/grade-levels', (req, q) => { requireAuth(req); return listHandler(store.gradeLevels)(req, q); });
+route('GET', '/api/grade-levels/:id', (req, q, p) => { requireAuth(req); return ok(getByIdOr404(store.gradeLevels, p.id, 'Grade level')); });
+route('POST', '/api/grade-levels', (req, q, p, b) => { requireRole(req, 'Admin'); return createGradeLevel(b); });
+route('PUT', '/api/grade-levels/:id', (req, q, p, b) => { requireRole(req, 'Admin'); return updateGradeLevel(p.id, b); });
+route('DELETE', '/api/grade-levels/:id', (req, q, p) => { requireRole(req, 'Admin'); return deleteHandler(store.gradeLevels, 'Grade level', (g) => {
+  if (store.classes.some((c) => c.gradeLevelId === g.id)) bad('BUSINESS_RULE', 'This grade level has classes and cannot be deleted.');
+})(req, q, p.id); });
+
+// Subjects
+route('GET', '/api/subjects', (req) => { requireAuth(req); return listHandler(store.subjects)(req, {}); });
+route('GET', '/api/subjects/:id', (req, q, p) => { requireAuth(req); return ok(getByIdOr404(store.subjects, p.id, 'Subject')); });
+route('POST', '/api/subjects', (req, q, p, b) => { requireRole(req, 'Admin'); return createSubject(b); });
+route('PUT', '/api/subjects/:id', (req, q, p, b) => { requireRole(req, 'Admin'); return updateSubject(p.id, b); });
+route('DELETE', '/api/subjects/:id', (req, q, p) => { requireRole(req, 'Admin'); return deleteHandler(store.subjects, 'Subject', (s) => {
+  if (store.gradeSubjects.some((gs) => gs.subjectId === s.id)) bad('BUSINESS_RULE', 'This subject is assigned to grades and cannot be deleted.');
+})(req, q, p.id); });
+
+// Grade subjects
+route('GET', '/api/grade-subjects', (req, q) => { requireAuth(req); return listHandler(store.gradeSubjects)(req, q); });
+route('POST', '/api/grade-subjects', (req, q, p, b) => { requireRole(req, 'Admin'); return createGradeSubject(b); });
+route('DELETE', '/api/grade-subjects/:id', (req, q, p) => { requireRole(req, 'Admin'); return deleteHandler(store.gradeSubjects, 'Grade subject', (gs) => {
+  if (store.assignments.some((a) => a.gradeSubjectId === gs.id)) bad('BUSINESS_RULE', 'This grade subject has teaching assignments and cannot be deleted.');
+})(req, q, p.id); });
+
+// Students
+route('GET', '/api/students', (req) => { requireAuth(req); return listHandler(store.students)(req, {}); });
+route('GET', '/api/students/:id', (req, q, p) => { requireAuth(req); return ok(getByIdOr404(store.students, p.id, 'Student')); });
+route('POST', '/api/students', (req, q, p, b) => { requireRole(req, 'Admin'); return createStudent(b); });
+route('PUT', '/api/students/:id', (req, q, p, b) => { requireRole(req, 'Admin'); return updateStudent(p.id, b); });
+route('DELETE', '/api/students/:id', (req, q, p) => { requireRole(req, 'Admin'); return deleteHandler(store.students, 'Student', (s) => {
+  if (store.enrollments.some((e) => e.studentId === s.id)) bad('BUSINESS_RULE', 'This student has enrollments. Deactivate the student instead of deleting.');
+})(req, q, p.id); });
+
+// Parents
+route('GET', '/api/parents', (req) => { requireAuth(req); return listHandler(store.parents)(req, {}); });
+route('GET', '/api/parents/:id', (req, q, p) => { requireAuth(req); return ok(getByIdOr404(store.parents, p.id, 'Parent')); });
+route('POST', '/api/parents', (req, q, p, b) => { requireRole(req, 'Admin'); return createParent(b); });
+route('PUT', '/api/parents/:id', (req, q, p, b) => { requireRole(req, 'Admin'); return updateParent(p.id, b); });
+route('DELETE', '/api/parents/:id', (req, q, p) => { requireRole(req, 'Admin'); return deleteHandler(store.parents, 'Parent', (pr) => {
+  if (store.studentParents.some((l) => l.parentId === pr.id)) bad('BUSINESS_RULE', 'This parent is linked to students and cannot be deleted.');
+})(req, q, p.id); });
+route('GET', '/api/student-parents', (req, q) => { requireAuth(req); return listHandler(store.studentParents)(req, q); });
+route('POST', '/api/student-parents', (req, q, p, b) => { requireRole(req, 'Admin'); return linkParent(b); });
+route('DELETE', '/api/student-parents/:id', (req, q, p) => { requireRole(req, 'Admin'); return deleteHandler(store.studentParents, 'Parent link')(req, q, p.id); });
+
+// Teachers
+route('GET', '/api/teachers', (req) => { requireAuth(req); return listHandler(store.teachers)(req, {}); });
+route('GET', '/api/teachers/:id', (req, q, p) => { requireAuth(req); return ok(getByIdOr404(store.teachers, p.id, 'Teacher')); });
+route('POST', '/api/teachers', (req, q, p, b) => { requireRole(req, 'Admin'); return createTeacher(b); });
+route('PUT', '/api/teachers/:id', (req, q, p, b) => { requireRole(req, 'Admin'); return updateTeacher(p.id, b); });
+route('DELETE', '/api/teachers/:id', (req, q, p) => { requireRole(req, 'Admin'); return deleteHandler(store.teachers, 'Teacher', (t) => {
+  if (store.assignments.some((a) => a.teacherId === t.id && a.isActive)) bad('BUSINESS_RULE', 'This teacher has active assignments. Deactivate the teacher instead of deleting.');
+})(req, q, p.id); });
+
+// Classes
+route('GET', '/api/classes', (req, q) => { requireAuth(req); return listHandler(store.classes)(req, q); });
+route('GET', '/api/classes/:id', (req, q, p) => { requireAuth(req); return ok(getByIdOr404(store.classes, p.id, 'Class')); });
+route('POST', '/api/classes', (req, q, p, b) => { requireRole(req, 'Admin'); return createClass(b); });
+route('PUT', '/api/classes/:id', (req, q, p, b) => { requireRole(req, 'Admin'); return updateClass(p.id, b); });
+route('DELETE', '/api/classes/:id', (req, q, p) => { requireRole(req, 'Admin'); return deleteHandler(store.classes, 'Class', (c) => {
+  if (store.enrollments.some((e) => e.classId === c.id)) bad('BUSINESS_RULE', 'This class has enrollments and cannot be deleted.');
+})(req, q, p.id); });
+
+// Enrollments
+route('GET', '/api/enrollments', (req, q) => { requireAuth(req); return listHandler(store.enrollments)(req, q); });
+route('POST', '/api/enrollments', (req, q, p, b) => { requireRole(req, 'Admin'); return createEnrollment(b); });
+route('POST', '/api/enrollments/:id/transfer', (req, q, p, b) => { requireRole(req, 'Admin'); return transferEnrollment(p.id, b); });
+route('DELETE', '/api/enrollments/:id', (req, q, p) => { requireRole(req, 'Admin'); return deleteHandler(store.enrollments, 'Enrollment', (e) => {
+  if (store.attendance.some((a) => a.studentEnrollmentId === e.id) || store.grades.some((g) => g.studentEnrollmentId === e.id)) bad('BUSINESS_RULE', 'This enrollment has attendance or grades history and cannot be deleted.');
+})(req, q, p.id); });
+
+// Assignments
+route('GET', '/api/assignments', (req, q) => { requireAuth(req); return listHandler(store.assignments)(req, q); });
+route('POST', '/api/assignments', (req, q, p, b) => { requireRole(req, 'Admin'); return createAssignment(b); });
+route('PUT', '/api/assignments/:id', (req, q, p, b) => { requireRole(req, 'Admin'); return updateAssignment(p.id, b); });
+route('DELETE', '/api/assignments/:id', (req, q, p) => { requireRole(req, 'Admin'); return deleteHandler(store.assignments, 'Assignment')(req, q, p.id); });
+
+// Attendance
+route('GET', '/api/attendance', (req, q) => { requireAuth(req); return listHandler(store.attendance)(req, q); });
+route('POST', '/api/attendance', (req, q, p, b) => createAttendance(req, b));
+route('PUT', '/api/attendance/:id', (req, q, p, b) => updateAttendance(req, p.id, b));
+
+// Assessments & grades
+route('GET', '/api/assessments', (req, q) => { requireAuth(req); return listHandler(store.assessments)(req, q); });
+route('POST', '/api/assessments', (req, q, p, b) => createAssessment(req, b));
+route('GET', '/api/grades', (req, q) => { requireAuth(req); return listHandler(store.grades)(req, q); });
+route('POST', '/api/grades', (req, q, p, b) => createGrade(req, b));
+
+// Timetable
+route('GET', '/api/timetable', (req, q) => { requireAuth(req); return listHandler(store.timetable)(req, q); });
+route('POST', '/api/timetable', (req, q, p, b) => { requireRole(req, 'Admin'); return createTimetable(b); });
+route('PUT', '/api/timetable/:id', (req, q, p, b) => { requireRole(req, 'Admin'); return updateTimetable(p.id, b); });
+route('DELETE', '/api/timetable/:id', (req, q, p) => { requireRole(req, 'Admin'); return deleteHandler(store.timetable, 'Timetable entry')(req, q, p.id); });
+
+// Announcements
+route('GET', '/api/announcements', (req) => { const u = requireAuth(req); return ok(visibleAnnouncements(u)); });
+route('POST', '/api/announcements', (req, q, p, b) => { requireRole(req, 'Admin'); return createAnnouncement(b); });
+route('PUT', '/api/announcements/:id', (req, q, p, b) => { requireRole(req, 'Admin'); return updateAnnouncement(p.id, b); });
+route('DELETE', '/api/announcements/:id', (req, q, p) => { requireRole(req, 'Admin'); return deleteHandler(store.announcements, 'Announcement')(req, q, p.id); });
+
+// Dashboards & reports
+route('GET', '/api/dashboards/admin', (req) => { requireRole(req, 'Admin'); return dashboardAdmin(); });
+route('GET', '/api/dashboards/teacher', (req) => { const u = requireRole(req, 'Teacher', 'Admin'); return dashboardTeacher(u); });
+route('GET', '/api/dashboards/student', (req) => { const u = requireRole(req, 'Student', 'Admin'); return dashboardStudent(u); });
+route('GET', '/api/dashboards/parent', (req) => { const u = requireRole(req, 'Parent', 'Admin'); return dashboardParent(u); });
+route('GET', '/api/reports/attendance', (req) => { requireRole(req, 'Admin', 'Teacher'); return reportAttendance(); });
+route('GET', '/api/reports/grades', (req) => { requireRole(req, 'Admin', 'Teacher'); return reportGrades(); });
+
+// ---------------------------------------------------------------- server
+const server = http.createServer(async (req, res) => {
+  if (req.method === 'OPTIONS') { send(res, 204, {}); return; }
+  try {
+    const url = new URL(req.url, 'http://localhost');
+    const matched = matchRoute(req.method, url.pathname);
+    if (!matched) { send(res, 404, fail('NOT_FOUND', 'Route not found: ' + req.method + ' ' + url.pathname)); return; }
+    const body = (req.method === 'POST' || req.method === 'PUT') ? await readBody(req) : {};
+    const result = matched.handler(req, Object.fromEntries(url.searchParams.entries()), matched.params, body);
+    send(res, 200, result);
+  } catch (e) {
+    if (e instanceof ApiError) send(res, e.status, fail(e.code, e.message));
+    else { console.error(e); send(res, 500, fail('SERVER_ERROR', 'Unexpected server error.')); }
+  }
+});
+
+server.listen(PORT, () => {
+  console.log('School Management demo API running at http://localhost:' + PORT + '/api');
+  console.log('Demo login: admin@school.local / Admin123!');
+});

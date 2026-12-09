@@ -1,0 +1,1 @@
+{"description":"Zero-dependency demo API for the School Management System (same REST contract as the ASP.NET Core backend).","license":"MIT","main":"server.js","name":"school-management-demo-api","scripts":{"start":"node server.js"},"version":"1.0.0"}
