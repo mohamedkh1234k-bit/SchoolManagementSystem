@@ -6,7 +6,7 @@
 
   var $ = function (sel) { return document.querySelector(sel); };
   var contentEl = $('#page-content');
-  var state = { user: null, page: 'dashboard', cache: {}, affairsPerms: null, pendingUserRole: null };
+  var state = { user: null, page: null, pageParam: null, cache: {}, affairsPerms: null, pendingUserRole: null, deniedPage: null };
 
   // ---------------------------------------------------------------- affairs permission flags (spec contract)
   var DEFAULT_AFFAIRS_FLAGS = {
@@ -242,7 +242,7 @@
       if (!items.length) return;
       html += '<div class="nav-group">' + esc(g.group) + '</div>';
       items.forEach(function (it) {
-        html += '<button class="nav-item' + (state.page === it.id ? ' active' : '') + '" data-page="' + it.id + '">' +
+        html += '<button class="nav-item' + ((state.page === it.id || (state.page === 'users-new' && it.id === 'users')) ? ' active' : '') + '" data-page="' + it.id + '">' +
           '<span class="ico">' + it.icon + '</span>' + esc(it.title) + '</button>';
       });
     });
@@ -271,22 +271,84 @@
     if (base === 'access-denied') return true;
     if (base === 'students' && param) return true; // ownership is checked in the profile page (and by the server)
     if (base === 'teachers' && param) return ['Admin', 'Teacher', 'Affairs'].includes(role);
-    if (base === 'users-new') return ['Admin', 'Affairs'].includes(role);
+    // Creating accounts needs an actual creation permission, not just the
+    // role: Admin can always create; Affairs only when the Admin granted at
+    // least one account-creation flag (checked again in renderUserNew).
+    if (base === 'users-new') {
+      if (role === 'Admin') return true;
+      return role === 'Affairs' && creatableRoles().length > 0;
+    }
     var found = null;
     NAV.forEach(function (g) { g.items.forEach(function (it) { if (it.id === base) found = it; }); });
     if (!found) return base === 'dashboard';
     return found.roles.includes(role);
   }
-  function go(page) {
+  // Split 'users/new' / 'students/5' into a page id + param. Two-segment
+  // routes whose combined id is a real page (users/new -> users-new) resolve
+  // to that page; plain ids (students/5, teachers/5) keep the param for the
+  // profile renderer.
+  function normalizePage(page) {
     var parts = String(page).split('/');
     var base = parts[0];
     var param = parts.length > 1 ? parts.slice(1).join('/') : null;
-    if (!canOpenPage(base, param)) { base = 'access-denied'; param = null; }
+    if (param && PAGES[base + '-' + param]) { base = base + '-' + param; param = null; }
+    return { base: base, param: param };
+  }
+  function go(page) {
+    var n = normalizePage(page);
+    var base = n.base;
+    var param = n.param;
+    // Re-navigating to the page already shown is a no-op. Without this, a
+    // second navigation to Access Denied (a late hashchange, a second 403)
+    // would wipe state.deniedPage and the message would lose what was denied.
+    // It also fixes the original dead-button symptom at its root: go('users/new')
+    // used to resolve to base 'users' and re-render the Users list, so the
+    // create form (registered as 'users-new') was unreachable.
+    if (base === state.page && param === state.pageParam) return;
+    if (!canOpenPage(base, param)) {
+      state.deniedPage = page;
+      base = 'access-denied'; param = null;
+    } else {
+      state.deniedPage = null;
+    }
     state.page = base;
+    state.pageParam = param;
     $('#page-title').textContent = PAGE_TITLES[base] || base;
     renderNav();
     updateModeBadge();
+    syncHash();
     renderPage(base, param);
+  }
+  // Keep the address bar in sync with the current page (deep links like
+  // #/users/new). replaceState fires no hashchange event, so the listener
+  // below only runs for genuine hash changes (typed links, back button).
+  function syncHash() {
+    try {
+      var h = '#/' + state.page + (state.pageParam ? '/' + state.pageParam : '');
+      if (window.history && history.replaceState && location.hash !== h) history.replaceState(null, '', h);
+    } catch (e) { /* non-browser env — ignore */ }
+  }
+  // Page id for the current address-bar hash, or 'dashboard' when the hash
+  // is empty or names no known page.
+  function pageIdFromHash() {
+    var h = (location.hash || '').replace(/^#\/?/, '');
+    if (!h) return 'dashboard';
+    var parts = h.split('/');
+    var base = parts[0];
+    var param = parts.length > 1 ? parts.slice(1).join('/') : null;
+    if (param && PAGES[base + '-' + param]) return h;
+    if (PAGES[base]) return h;
+    return 'dashboard';
+  }
+  // Human-readable "who may open this page" text for the Access Denied page.
+  function requiredRolesText(page) {
+    var parts = String(page).split('/');
+    var base = parts[0];
+    if (base === 'users' && parts[1] === 'new') return 'Admin, or Student Affairs with an account-creation permission granted by the Admin';
+    var found = null;
+    NAV.forEach(function (g) { g.items.forEach(function (it) { if (it.id === base) found = it; }); });
+    if (found) return found.roles.join(', ');
+    return null;
   }
 
   // ---------------------------------------------------------------- login
@@ -311,7 +373,10 @@
     $('#user-name').textContent = user.fullName;
     $('#user-role').textContent = user.role + ' · ' + user.email;
     await loadAffairsFlags();
-    go('dashboard');
+    // Land on the deep link from the address bar when there is one
+    // (#/users/new); otherwise the dashboard. A denied deep link shows
+    // Access Denied instead of silently landing on the dashboard.
+    go(pageIdFromHash());
   }
   async function doLogin(email, password) {
     var errEl = $('#login-error');
@@ -1382,12 +1447,16 @@
 
   // ---------------------------------------------------------------- page: access denied
   function renderAccessDenied() {
+    var denied = state.deniedPage || null;
+    var need = denied ? requiredRolesText(denied) : null;
     contentEl.innerHTML =
       '<div class="card" style="text-align:center;padding:48px 24px">' +
       '<div style="font-size:44px;color:var(--red);font-weight:700">✕</div>' +
       '<h2>Access Denied</h2>' +
-      '<p class="muted">You do not have permission to view this page or do this action. ' +
-      'Your role is <b>' + esc(state.user ? state.user.role : '—') + '</b>. If you think this is a mistake, ask the Admin.</p>' +
+      '<p class="muted">You do not have permission to view this page' +
+      (denied ? ' (<b>' + esc(denied) + '</b>)' : '') + ' or do this action.' +
+      (need ? ' It requires: <b>' + esc(need) + '</b>.' : '') +
+      ' Your role is <b>' + esc(state.user ? state.user.role : '—') + '</b>. If you think this is a mistake, ask the Admin.</p>' +
       '<div style="margin-top:18px"><button class="btn" onclick="window.__go(\'dashboard\')">Back to dashboard</button></div></div>';
   }
 
@@ -1782,6 +1851,13 @@
       doReset($('#reset-token').value.trim(), $('#reset-new').value, $('#reset-confirm').value);
     });
     $('#logout-btn').addEventListener('click', logout);
+    // Deep links and the back button: navigate instead of silently landing
+    // on the dashboard. go() syncs the hash with replaceState, which fires
+    // no event, so this only runs for genuine hash changes.
+    window.addEventListener('hashchange', function () {
+      if (!state.user) return;
+      go(pageIdFromHash());
+    });
     await api.checkLive();
     if (api.user && api.token) {
       // Restore the previous session (flags are re-fetched in enterApp).
