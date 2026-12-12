@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi;
+using School.API.Logging;
 using School.API.Middleware;
 using School.Application.Interfaces;
 using School.Application.Services;
@@ -11,6 +12,12 @@ using School.Infrastructure.Persistence;
 using School.Infrastructure.Services;
 
 var builder = WebApplication.CreateBuilder(args);
+
+// Logging: console (default) + a daily log file under logs/ (see
+// Logging:File in appsettings.json). RequestLoggingMiddleware records
+// every request with a correlation id and duration; unhandled exceptions
+// are logged with their stack trace by ExceptionMiddleware.
+builder.Logging.AddProvider(new FileLoggerProvider(builder.Configuration, builder.Environment));
 
 // Controllers + JSON (enums serialize as strings for readability).
 builder.Services.AddControllers()
@@ -131,6 +138,7 @@ if (app.Environment.IsDevelopment())
     });
 }
 
+app.UseMiddleware<RequestLoggingMiddleware>();
 app.UseMiddleware<ExceptionMiddleware>();
 app.UseCors("AllowFrontend");
 app.UseAuthentication();

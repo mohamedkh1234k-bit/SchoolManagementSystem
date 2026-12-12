@@ -28,7 +28,9 @@ public sealed class ExceptionMiddleware
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Unhandled exception while handling {Method} {Path}", context.Request.Method, context.Request.Path);
+            var correlationId = context.Items.TryGetValue("CorrelationId", out var id) ? id?.ToString() : null;
+            _logger.LogError(ex, "Unhandled exception {CorrelationId} while handling {Method} {Path}",
+                correlationId, context.Request.Method, context.Request.Path);
             context.Response.StatusCode = (int)HttpStatusCode.InternalServerError;
             context.Response.ContentType = "application/json";
             var message = _environment.IsDevelopment()
@@ -38,7 +40,8 @@ public sealed class ExceptionMiddleware
             {
                 isSuccess = false,
                 data = (object?)null,
-                error = new { code = "Unexpected", message }
+                error = new { code = "Unexpected", message },
+                traceId = correlationId
             };
             await context.Response.WriteAsync(JsonSerializer.Serialize(body));
         }
