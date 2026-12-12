@@ -56,6 +56,15 @@ public sealed class ParentDashboardDto
     public List<AnnouncementResponse> Announcements { get; set; } = new();
 }
 
+public sealed class AccountantDashboardDto
+{
+    public decimal TotalDue { get; set; }
+    public decimal TotalCollected { get; set; }
+    public decimal Outstanding { get; set; }
+    public int OverdueCount { get; set; }
+    public List<PaymentResponse> RecentPayments { get; set; } = new();
+}
+
 public sealed class AffairsDashboardDto
 {
     public int TotalStudents { get; set; }

@@ -9,4 +9,5 @@ public class Parent : BaseEntity
     public bool IsActive { get; set; } = true;
 
     public ICollection<StudentParent> StudentParents { get; set; } = new List<StudentParent>();
+    public ICollection<Notification> Notifications { get; set; } = new List<Notification>();
 }

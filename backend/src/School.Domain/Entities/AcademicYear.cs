@@ -11,4 +11,5 @@ public class AcademicYear : BaseEntity
     public ICollection<SchoolClass> Classes { get; set; } = new List<SchoolClass>();
     public ICollection<StudentEnrollment> Enrollments { get; set; } = new List<StudentEnrollment>();
     public ICollection<Announcement> Announcements { get; set; } = new List<Announcement>();
+    public ICollection<Fee> Fees { get; set; } = new List<Fee>();
 }

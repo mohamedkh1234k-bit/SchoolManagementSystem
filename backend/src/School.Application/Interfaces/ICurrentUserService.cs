@@ -17,4 +17,5 @@ public interface ICurrentUserService
     bool IsStudent { get; }
     bool IsParent { get; }
     bool IsAffairs { get; }
+    bool IsAccountant { get; }
 }

@@ -11,4 +11,6 @@ public class Student : BaseEntity
 
     public ICollection<StudentEnrollment> Enrollments { get; set; } = new List<StudentEnrollment>();
     public ICollection<StudentParent> StudentParents { get; set; } = new List<StudentParent>();
+    public ICollection<Fee> Fees { get; set; } = new List<Fee>();
+    public ICollection<Notification> Notifications { get; set; } = new List<Notification>();
 }

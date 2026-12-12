@@ -9,7 +9,8 @@ namespace School.Infrastructure.Persistence;
 /// Seeds the demo data the frontend shows: 2025-2026 active year, 3 stages,
 /// grades 1-12, 5 subjects, classes 1A/1B/2A, 3 teachers, 12 students,
 /// 2 parents, assignments, one week of attendance, 2 assessments with
-/// grades, a Mon-Thu timetable, and the 4 demo login accounts.
+/// grades, a Mon-Thu timetable, tuition fees + payments, and demo login
+/// accounts for every role (including Accountant).
 /// Runs only when the database is empty.
 /// </summary>
 public static class DbSeeder
@@ -210,6 +211,79 @@ public static class DbSeeder
             new Announcement { Title = "Teachers meeting", Body = "Monthly teachers meeting on Thursday at 12:00 in the staff room.", Audience = AnnouncementAudience.Teachers, AcademicYearId = year2526.Id });
         await db.SaveChangesAsync(ct);
 
+        // Tuition fees for every enrolled student: Grade 1 = 12000,
+        // Grade 2 = 13000, with a deterministic Paid / Partial / Unpaid /
+        // Overdue mix. Due dates are relative to seed day so the mix stays
+        // visible whenever the demo database is first created.
+        var seedToday = DateTime.UtcNow.Date;
+        var fees = new List<Fee>();
+        var payments = new List<Payment>();
+        for (var i = 0; i < enrollments.Count; i++)
+        {
+            var enrollment = enrollments[i];
+            var amount = enrollment.ClassId == class2A.Id ? 13000m : 12000m;
+            var fee = new Fee
+            {
+                StudentId = enrollment.StudentId,
+                AcademicYearId = year2526.Id,
+                Title = "Tuition 2025-2026",
+                Amount = amount,
+                DueDate = i % 4 == 3 ? seedToday.AddDays(-15) : seedToday.AddDays(30),
+                Notes = "Annual tuition fee",
+                IsActive = true
+            };
+            fees.Add(fee);
+            db.Fees.Add(fee);
+        }
+        await db.SaveChangesAsync(ct);
+        for (var i = 0; i < fees.Count; i++)
+        {
+            var fee = fees[i];
+            switch (i % 4)
+            {
+                case 0: // Paid in full
+                    payments.Add(new Payment
+                    {
+                        FeeId = fee.Id, Amount = fee.Amount,
+                        PaymentDate = seedToday.AddDays(-7), Method = PaymentMethod.Cash,
+                        Reference = $"SEED-PAID-{i + 1}"
+                    });
+                    break;
+                case 1: // Partially paid, not yet due
+                    payments.Add(new Payment
+                    {
+                        FeeId = fee.Id, Amount = fee.Amount / 2,
+                        PaymentDate = seedToday.AddDays(-5), Method = PaymentMethod.Transfer,
+                        Reference = $"SEED-PART-{i + 1}"
+                    });
+                    break;
+                case 3: // Overdue with a small part-payment
+                    payments.Add(new Payment
+                    {
+                        FeeId = fee.Id, Amount = fee.Amount / 4,
+                        PaymentDate = seedToday.AddDays(-20), Method = PaymentMethod.Card,
+                        Reference = $"SEED-OVER-{i + 1}"
+                    });
+                    break;
+                // case 2: Unpaid, not yet due — no payment row.
+            }
+        }
+        db.Payments.AddRange(payments);
+        await db.SaveChangesAsync(ct);
+
+        // The seeded absence (Mariam Ahmed) also seeds its parent notification,
+        // matching what AttendanceService creates for a live Absent record.
+        db.Notifications.Add(new Notification
+        {
+            ParentId = parent1.Id,
+            StudentId = students[1].Id,
+            Type = NotificationType.Absence,
+            Title = $"Absence: {students[1].FullName}",
+            Body = $"{students[1].FullName} was marked absent on {days[2]:yyyy-MM-dd} (class 1A).",
+            IsRead = false
+        });
+        await db.SaveChangesAsync(ct);
+
         var adminUser = new AppUser { FullName = "System Admin", Email = "admin@school.local", PasswordHash = hasher.Hash("Admin123!"), Role = UserRole.Admin };
         var affairsUser = new AppUser { FullName = "Student Affairs", Email = "affairs@school.local", PasswordHash = hasher.Hash("Affairs123!"), Role = UserRole.Affairs };
         db.Users.AddRange(
@@ -217,7 +291,8 @@ public static class DbSeeder
             affairsUser,
             new AppUser { FullName = "Ahmed Hassan", Email = "ahmed@school.local", PasswordHash = hasher.Hash("Teacher123!"), Role = UserRole.Teacher, LinkedTeacherId = ahmed.Id },
             new AppUser { FullName = "Youssef Mohamed", Email = "student1@school.local", PasswordHash = hasher.Hash("Student123!"), Role = UserRole.Student, LinkedStudentId = students[0].Id },
-            new AppUser { FullName = "Mohamed Ali", Email = "parent1@school.local", PasswordHash = hasher.Hash("Parent123!"), Role = UserRole.Parent, LinkedParentId = parent1.Id });
+            new AppUser { FullName = "Mohamed Ali", Email = "parent1@school.local", PasswordHash = hasher.Hash("Parent123!"), Role = UserRole.Parent, LinkedParentId = parent1.Id },
+            new AppUser { FullName = "School Accountant", Email = "accountant@school.local", PasswordHash = hasher.Hash("Account123!"), Role = UserRole.Accountant });
         await db.SaveChangesAsync(ct);
 
         // The seeded Affairs user starts with the spec defaults: can create

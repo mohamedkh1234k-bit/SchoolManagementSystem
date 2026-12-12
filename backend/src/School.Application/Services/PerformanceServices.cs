@@ -142,6 +142,8 @@ public sealed class AttendanceService : IAttendanceService
         if (!validated.IsSuccess) return Result<AttendanceResponse>.Failure(validated.Error!);
         var attendance = validated.Data!;
         await _uow.Repository<Attendance>().AddAsync(attendance, ct);
+        // Absent -> notify linked parents who opted in (same transaction).
+        await NotificationService.CreateAbsenceNotificationsAsync(_uow, attendance, ct);
         await _uow.SaveChangesAsync(ct);
         return Result<AttendanceResponse>.Success(await ToResponseAsync(_uow, attendance, ct));
     }
@@ -174,6 +176,9 @@ public sealed class AttendanceService : IAttendanceService
             prepared.Add(validated.Data!);
         }
         foreach (var a in prepared) await _uow.Repository<Attendance>().AddAsync(a, ct);
+        // Absent rows notify linked parents who opted in (same transaction).
+        foreach (var a in prepared)
+            await NotificationService.CreateAbsenceNotificationsAsync(_uow, a, ct);
         await _uow.SaveChangesAsync(ct);
         var result = new List<AttendanceResponse>();
         foreach (var a in prepared) result.Add(await ToResponseAsync(_uow, a, ct));

@@ -136,8 +136,8 @@ public sealed class AuthService : IAuthService
             };
             if (!allowed)
                 return Result<RegisterResponse>.Failure(Error.Forbidden(
-                    role is UserRole.Admin or UserRole.Affairs
-                        ? "Only an Admin can create Admin or Affairs accounts."
+                    role is UserRole.Admin or UserRole.Affairs or UserRole.Accountant
+                        ? "Only an Admin can create Admin, Affairs or Accountant accounts."
                         : $"Student Affairs is not permitted to create {role} accounts."));
         }
 

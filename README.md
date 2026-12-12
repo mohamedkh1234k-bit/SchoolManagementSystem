@@ -4,7 +4,9 @@ A real, working School Management System built with a Business Analyst / Product
 Manager / Software Architect mindset — not just CRUD. It manages the whole school
 in one place: academic years, stages and grades, subjects, students, parents,
 teachers, classes, enrollments, teaching assignments, attendance, exams and
-grades, timetable, announcements, reports, and a different dashboard per role.
+grades, timetable, announcements, fees & payments, absence notifications,
+calculated student results, reports, backup/restore, and a different
+dashboard per role.
 
 ## Users & roles
 
@@ -14,7 +16,8 @@ grades, timetable, announcements, reports, and a different dashboard per role.
 | **Affairs** | See student data and add students, place them in classes (enrollments). Cannot see teachers, parents, classes setup, timetable, attendance, grades or reports. Cannot create accounts — only the Admin creates accounts. |
 | **Teacher** | See assigned classes and students, take attendance, enter grades, see own timetable |
 | **Student** | See own profile, class, subjects, grades, attendance and timetable |
-| **Parent** | See only their own children: attendance, grades, timetable, announcements |
+| **Parent** | See only their own children: attendance, grades, results, fees, timetable, announcements, absence notifications |
+| **Accountant** | Manage school fees and payments, chase overdue balances, fee/student reports. Cannot edit students or grades |
 
 **Security rule:** the UI hides what a role cannot do, but the backend also checks
 every request (role + ownership). A parent cannot change a student ID in the URL
@@ -97,6 +100,8 @@ Then open the frontend — it talks to the API at `http://localhost:5000/api` by
 | Role | Email | Password |
 |---|---|---|
 | Admin | admin@school.local | Admin123! |
+| Affairs | affairs@school.local | Affairs123! |
+| Accountant | accountant@school.local | Account123! |
 | Teacher | ahmed@school.local | Teacher123! |
 | Student | student1@school.local | Student123! |
 | Parent | parent1@school.local | Parent123! |
@@ -110,6 +115,8 @@ Then open the frontend — it talks to the API at `http://localhost:5000/api` by
 - **Students:** 12 (6 in 1A, 3 in 1B, 3 in 2A) — **Parents:** 2, each linked to 2 children
 - **Attendance:** this week (Mon-Thu) for every student — **Assessments:** Math Quiz 1 (max 20), English Test 1 (max 30) with grades
 - **Timetable:** Mon-Thu lessons — **Announcements:** 3
+- **Fees:** every student has a “Tuition 2025-2026” fee (Grade 1: 12,000 EGP, Grade 2: 13,000 EGP) with a mix of Paid / Partial / Unpaid / Overdue balances and seeded payments
+- **Notifications:** fee/grade reminders seeded; marking a student Absent automatically notifies linked parents who opted in
 
 ## Business rules enforced by the API
 
@@ -122,6 +129,9 @@ Then open the frontend — it talks to the API at `http://localhost:5000/api` by
 - Grade score must be within `0 .. MaxScore`; teachers only for their own classes/subjects
 - Timetable: no teacher overlap and no class overlap on the same day; lesson must match a valid teaching assignment
 - Teacher phone number unique
+- Fee status is derived from payments (Paid / Partial / Unpaid / Overdue); a payment must be > 0 and can never exceed the remaining balance
+- Marking a student Absent creates a notification for each linked parent with notifications enabled (de-duplicated per day)
+- Results: per-subject average percentage + weighted overall percentage, letter grade A ≥ 90%, B ≥ 80%, C ≥ 70%, D ≥ 60%, F < 60%
 
 All errors use the envelope `{ isSuccess:false, error:{ code, message } }`.
 
@@ -140,8 +150,13 @@ Base: `http://localhost:5000/api` — auth: `Authorization: Bearer <token>` from
 | POST | `/enrollments/{id}/transfer` | Move a student to another class (keeps history) |
 | GET/POST/PUT | `/attendance` | Record / update attendance |
 | GET/POST | `/assessments`, `/grades` | Create assessments, enter grades |
-| GET | `/dashboards/admin`, `/dashboards/teacher`, `/dashboards/student`, `/dashboards/parent`, `/dashboards/affairs` | Role dashboards |
+| GET | `/dashboards/admin`, `/dashboards/teacher`, `/dashboards/student`, `/dashboards/parent`, `/dashboards/affairs`, `/dashboards/accountant` | Role dashboards |
+| GET/POST/PUT/DELETE | `/fees` | School fees with derived paid/remaining/status (Admin/Accountant manage; Parent/Student read own) |
+| GET/POST | `/payments` | Record payments (validated against remaining balance) |
+| GET | `/notifications`, PUT `/notifications/{id}/read`, POST `/notifications/read-all` | Notifications inbox (absence alerts, fee/grade messages) |
 | GET | `/reports/attendance`, `/reports/grades` | Attendance % per class, average grade per subject |
+| GET | `/reports/fees`, `/reports/students` | Fees due vs collected vs outstanding + overdue list; students per class/stage |
+| GET | `/reports/results?studentId=ID` | Calculated student results: subject percentages, overall %, letter grade |
 | GET | `/health` | Health check (no auth) |
 
 ## Running the real ASP.NET backend
@@ -159,6 +174,13 @@ School.Application    Services · DTOs · Result Pattern · Errors · Interfaces
 School.Domain         Entities · Enums · Business Rules
 School.Infrastructure EF Core · DbContext · Repositories · UnitOfWork · Identity · SQL Server
 ```
+
+## Backup & restore
+
+Admin → **Settings → Backup & restore**: **Export backup** downloads a JSON
+file with all school data. **Import backup** restores it in demo mode (with a
+confirmation); in live mode the export is assembled from the API and the
+database itself is restored by the server admin.
 
 ## Reset demo data
 

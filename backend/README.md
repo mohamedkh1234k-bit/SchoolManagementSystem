@@ -56,6 +56,15 @@ if you want to change ports) and Swagger UI is at `http://localhost:5000/swagger
 > `dotnet ef database update` needed to start. If you later add EF Core
 > migrations (`dotnet ef migrations add ...`), switch that startup code to
 > `MigrateAsync()` instead.
+>
+> **Upgrading an existing database:** `EnsureCreatedAsync()` never alters
+> existing tables. This version adds new tables (`Fees`, `Payments`,
+> `Notifications`) and the `Accountant` role, so if you already have a
+> `SchoolManagement` database from an older version, delete it once from
+> `(localdb)\MSSQLLocalDB` (in Visual Studio: SQL Server Object Explorer →
+> Databases → right-click `SchoolManagement` → Delete), then run the API
+> again — it recreates the database from the current model and reseeds it,
+> including tuition fees/payments and the accountant account.
 
 ## Seed accounts (created on first run)
 
@@ -66,6 +75,7 @@ if you want to change ports) and Swagger UI is at `http://localhost:5000/swagger
 | `ahmed@school.local` | `Teacher123!` | Teacher | Ahmed Hassan (Mathematics) |
 | `student1@school.local` | `Student123!` | Student | Youssef Mohamed (class 1A) |
 | `parent1@school.local` | `Parent123!` | Parent | Mohamed Ali (father of Youssef + Mariam) |
+| `accountant@school.local` | `Account123!` | Accountant | — (fees, payments and reports only) |
 
 Login: `POST /api/auth/login` with `{ "email", "password" }` → `{ token, role, fullName, ... }`.
 Send the token as `Authorization: Bearer <token>` on every other call.
@@ -77,7 +87,9 @@ classes 1A, 1B, 2A; teachers Ahmed Hassan (Math), Sara Ali (English),
 Omar Khaled (Science); 12 students across 1A/1B/2A; 2 parents linked to
 students; teaching assignments; one school week of attendance; 2 assessments
 (Math Quiz 1, English Quiz 1) with grades for class 1A; a Mon-Thu timetable;
-2 announcements.
+2 announcements; tuition fees for every enrolled student
+(Grade 1: 12000, Grade 2: 13000, "Tuition 2025-2026") with a Paid / Partial /
+Unpaid / Overdue mix and matching payments; one seeded absence notification.
 
 ## Response shape
 
@@ -119,6 +131,20 @@ Failures: `HTTP 400/401/403/404/409` with
   classes assigned to them; one grade per student per assessment.
 - **Timetable**: `StartTime < EndTime`; must link to an active teaching
   assignment; no teacher overlap and no class overlap on the same day.
+- **Fees & payments**: fee `Amount > 0`; a payment cannot exceed the fee's
+  remaining balance; status is derived (`Paid` / `Partial` / `Unpaid` /
+  `Overdue` when the due date passed with money remaining); deleting a fee
+  that has payments only deactivates it, so payment history is never lost.
+  Admin and Accountant manage fees/payments; a Parent reads only their
+  children's fees and a Student only their own; Teacher and Student Affairs
+  have no finance access. The Accountant role is limited to fees, payments,
+  reports and its dashboard — it cannot edit students or grades.
+- **Absence notifications**: saving attendance as `Absent` (single or bulk)
+  creates a notification for every linked parent with
+  `CanReceiveNotifications = true`, in the same transaction.
+- **Results**: `GET /reports/results?studentId=` calculates the average
+  percentage per subject (`Score / MaxScore`), the overall percentage and the
+  letter grade (`A >= 90`, `B >= 80`, `C >= 70`, `D >= 60`, otherwise `F`).
 - **Ownership (backend-enforced, not just hidden buttons)**: a Parent sees
   only linked children, a Student sees only their own record, a Teacher sees
   only assigned classes — enforced in the services via `ICurrentUserService`
@@ -147,7 +173,11 @@ Base URL: `http://localhost:5000/api` — all endpoints except login and public 
 | Grades | `GET /grades/assessment/{assessmentId}` · `GET /grades/student/{studentId}` · `POST /grades` · `PUT /grades/{id}` (Admin, Teacher) |
 | Timetable | `GET /timetable/class/{classId}` · `GET /timetable/teacher/{teacherId}` · `POST /timetable` · `DELETE /timetable/{id}` (Admin) |
 | Announcements | `GET /announcements?audience=` · `POST /announcements` · `DELETE /announcements/{id}` (Admin) |
-| Dashboards | `GET /dashboards/admin` (Admin) · `GET /dashboards/teacher` (Teacher) · `GET /dashboards/student` (Student) · `GET /dashboards/parent` (Parent) |
+| Fees | `GET /fees?studentId=&academicYearId=` · `GET /fees/{id}` (Admin, Accountant, Parent own children, Student own) · `POST /fees` · `PUT /fees/{id}` · `DELETE /fees/{id}` (Admin, Accountant; delete with payments deactivates) |
+| Payments | `GET /payments?feeId=&studentId=` (Admin, Accountant, Parent own children, Student own) · `POST /payments` (Admin, Accountant) |
+| Notifications | `GET /notifications?unreadOnly=` · `PUT /notifications/{id}/read` · `POST /notifications/read-all` (Admin all, Parent own, Student own) |
+| Reports | `GET /reports/attendance` · `GET /reports/grades` (Admin, Teacher scoped, Accountant) · `GET /reports/students` (Admin, Teacher scoped, Affairs, Accountant) · `GET /reports/fees` (Admin, Accountant) · `GET /reports/results?studentId=` (Admin, Teacher assigned, Parent children, Student own) |
+| Dashboards | `GET /dashboards/admin` (Admin) · `GET /dashboards/teacher` (Teacher) · `GET /dashboards/student` (Student) · `GET /dashboards/parent` (Parent) · `GET /dashboards/affairs` (Affairs) · `GET /dashboards/accountant` (Admin, Accountant) |
 
 ## How the frontend connects
 
@@ -157,7 +187,7 @@ Base URL: `http://localhost:5000/api` — all endpoints except login and public 
 - Read `isSuccess` / `error.message` from every response — error messages are
   human-readable and safe to show (e.g. "Class '1A' is full (capacity 30).").
 - Dashboards are role-specific: after login, call the dashboard endpoint that
-  matches the logged-in `role` (`/api/dashboards/admin|teacher|student|parent|affairs`);
+  matches the logged-in `role` (`/api/dashboards/admin|teacher|student|parent|affairs|accountant`);
   the backend already filters everything to what that user may see.
 - CORS is open (`AllowAnyOrigin`) for local development — restrict it to the
   frontend origin before deploying.

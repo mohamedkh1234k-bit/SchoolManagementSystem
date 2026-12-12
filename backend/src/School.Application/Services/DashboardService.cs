@@ -295,4 +295,36 @@ public sealed class DashboardService : IDashboardService
             RecentEnrollments = activities
         });
     }
+
+    public async Task<Result<AccountantDashboardDto>> GetAccountantDashboardAsync(CancellationToken ct = default)
+    {
+        if (!FinanceRules.IsManager(_currentUser))
+            return Result<AccountantDashboardDto>.Failure(
+                Error.Forbidden("Only an Admin or Accountant can view the accountant dashboard."));
+        var fees = (await _uow.Repository<Fee>().GetAllAsync(ct)).Where(f => f.IsActive).ToList();
+        var feeIds = fees.Select(f => f.Id).ToHashSet();
+        var payments = (await _uow.Repository<Payment>().GetAllAsync(ct))
+            .Where(p => feeIds.Contains(p.FeeId)).ToList();
+        var today = DateTime.UtcNow.Date;
+        var overdueCount = fees.Count(fee =>
+            FinanceRules.StatusFor(
+                fee,
+                payments.Where(p => p.FeeId == fee.Id).Sum(p => p.Amount),
+                today) == FeeStatus.Overdue);
+        var recentPayments = new List<PaymentResponse>();
+        foreach (var payment in payments
+                     .OrderByDescending(p => p.PaymentDate).ThenByDescending(p => p.Id).Take(10))
+            recentPayments.Add(await PaymentService.ToResponseAsync(_uow, payment, ct));
+
+        var totalDue = fees.Sum(f => f.Amount);
+        var totalCollected = payments.Sum(p => p.Amount);
+        return Result<AccountantDashboardDto>.Success(new AccountantDashboardDto
+        {
+            TotalDue = totalDue,
+            TotalCollected = totalCollected,
+            Outstanding = Math.Max(0, totalDue - totalCollected),
+            OverdueCount = overdueCount,
+            RecentPayments = recentPayments
+        });
+    }
 }

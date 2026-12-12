@@ -6,7 +6,7 @@
 
   var $ = function (sel) { return document.querySelector(sel); };
   var contentEl = $('#page-content');
-  var state = { user: null, page: null, pageParam: null, cache: {}, affairsPerms: null, pendingUserRole: null, deniedPage: null };
+  var state = { user: null, page: null, pageParam: null, cache: {}, affairsPerms: null, pendingUserRole: null, deniedPage: null, unreadNotifs: 0 };
 
   // ---------------------------------------------------------------- affairs permission flags (spec contract)
   var DEFAULT_AFFAIRS_FLAGS = {
@@ -46,7 +46,7 @@
   // Affairs: only Student/Teacher/Parent and only with the matching flag).
   function creatableRoles() {
     if (!state.user) return [];
-    if (state.user.role === 'Admin') return ['Student', 'Teacher', 'Parent', 'Affairs', 'Admin'];
+    if (state.user.role === 'Admin') return ['Student', 'Teacher', 'Parent', 'Affairs', 'Accountant', 'Admin'];
     if (state.user.role === 'Affairs') {
       var roles = [];
       if (canAffairs('CanCreateStudentAccount')) roles.push('Student');
@@ -93,6 +93,54 @@
   }
   function attBadge(s) {
     return { Present: badge('Present', 'green'), Absent: badge('Absent', 'red'), Late: badge('Late', 'amber'), Excused: badge('Excused', 'violet') }[s] || badge(s, 'gray');
+  }
+  function money(n) {
+    return '<span class="money">' + Number(n || 0).toLocaleString('en-US') + ' EGP</span>';
+  }
+  function feeStatusBadge(s) {
+    return { Paid: badge('Paid', 'green'), Partial: badge('Partial', 'amber'), Unpaid: badge('Unpaid', 'gray'), Overdue: badge('Overdue', 'red') }[s] || badge(s, 'gray');
+  }
+  function letterBadge(letter) {
+    if (!letter) return '<span class="muted">—</span>';
+    return '<span class="letter-badge letter-' + esc(letter) + '">' + esc(letter) + '</span>';
+  }
+  function resultsHtml(r) {
+    if (!r) return '<p class="muted">No results yet.</p>';
+    if (!r.subjects || !r.subjects.length) return '<p class="muted">No graded assessments yet, so there is no result to calculate.</p>';
+    return '<p>Overall: <b>' + (r.overallPercentage === null ? '—' : r.overallPercentage + '%') + '</b> ' + letterBadge(r.letterGrade) +
+      ' <span class="muted small">(' + r.assessmentCount + ' assessment' + (r.assessmentCount === 1 ? '' : 's') + ' · A ≥ 90%, B ≥ 80%, C ≥ 70%, D ≥ 60%, F &lt; 60%)</span></p>' +
+      '<div class="table-wrap"><table><thead><tr><th>Subject</th><th>Average</th><th>Grade</th><th>Assessments</th><th>Score</th></tr></thead><tbody>' +
+      r.subjects.map(function (s) {
+        return '<tr><td><b>' + esc(s.subjectName) + '</b></td><td><b>' + s.percentage + '%</b></td><td>' + letterBadge(s.letterGrade) + '</td><td>' + s.assessmentCount + '</td><td>' + s.totalScore + ' / ' + s.totalMaxScore + '</td></tr>';
+      }).join('') + '</tbody></table></div>';
+  }
+  function notificationsHtml(list, withActions) {
+    if (!list || !list.length) return '<p class="muted">No notifications yet. Absence alerts and school messages will appear here.</p>';
+    return list.map(function (n) {
+      return '<div class="notif-row' + (n.isRead ? '' : ' unread') + '"><h4>' + esc(n.title) + ' ' + badge(n.type, n.type === 'Absence' ? 'red' : 'blue') + (n.isRead ? '' : ' ' + badge('New', 'amber')) + '</h4>' +
+        '<p>' + esc(n.body) + '</p><div class="meta">' + esc(String(n.createdAt || '').slice(0, 10)) + '</div>' +
+        (withActions && !n.isRead ? '<div style="margin-top:8px"><button class="btn small secondary" data-read-notif="' + n.id + '">Mark as read</button></div>' : '') +
+        '</div>';
+    }).join('');
+  }
+  // Topbar bell + nav badge unread count (Parent/Student/Admin only).
+  async function refreshNotifBadge() {
+    var bell = $('#notif-bell');
+    var countEl = $('#notif-count');
+    if (!bell || !state.user || !['Admin', 'Student', 'Parent'].includes(state.user.role)) {
+      if (bell) bell.classList.add('hidden');
+      return;
+    }
+    bell.classList.remove('hidden');
+    try {
+      var list = await api.listNotifications({ quiet403: true });
+      state.unreadNotifs = list.filter(function (n) { return !n.isRead; }).length;
+    } catch (e) { state.unreadNotifs = 0; }
+    if (countEl) {
+      countEl.textContent = state.unreadNotifs;
+      countEl.classList.toggle('hidden', state.unreadNotifs === 0);
+    }
+    renderNav();
   }
   function todayISO() { return new Date().toISOString().slice(0, 10); }
   function dayName(dateStr) {
@@ -164,6 +212,7 @@
     Teacher: ['years', 'stages', 'grades', 'subjects', 'gradeSubjects', 'students', 'classes', 'enrollments', 'assignments', 'announcements'],
     Student: ['years', 'stages', 'grades', 'subjects', 'gradeSubjects', 'students', 'classes', 'enrollments', 'assignments', 'announcements'],
     Parent: ['years', 'stages', 'grades', 'subjects', 'gradeSubjects', 'students', 'studentParents', 'classes', 'enrollments', 'announcements'],
+    Accountant: ['years', 'stages', 'grades', 'subjects', 'gradeSubjects', 'students', 'classes', 'announcements'],
   };
   var LOAD_FETCHERS = {
     years: function () { return api.listAcademicYears(null, { quiet403: true }); },
@@ -201,9 +250,10 @@
   // ---------------------------------------------------------------- navigation
   var NAV = [
     { group: 'Main', items: [
-      { id: 'dashboard', title: 'Dashboard', icon: '▦', roles: ['Admin', 'Teacher', 'Student', 'Parent', 'Affairs'] },
+      { id: 'dashboard', title: 'Dashboard', icon: '▦', roles: ['Admin', 'Teacher', 'Student', 'Parent', 'Affairs', 'Accountant'] },
       { id: 'announcements', title: 'Announcements', icon: '✉', roles: ['Admin', 'Teacher', 'Student', 'Parent', 'Affairs'] },
-      { id: 'reports', title: 'Reports', icon: '▤', roles: ['Admin', 'Teacher'] },
+      { id: 'notifications', title: 'Notifications', icon: '🔔', roles: ['Admin', 'Student', 'Parent'] },
+      { id: 'reports', title: 'Reports', icon: '▤', roles: ['Admin', 'Teacher', 'Accountant'] },
       { id: 'users', title: 'User Accounts', icon: '⚿', roles: ['Admin', 'Affairs'] },
       { id: 'settings', title: 'Settings', icon: '⚙', roles: ['Admin'] },
       { id: 'profile', title: 'My Profile', icon: '◉', roles: ['Admin', 'Teacher', 'Student', 'Parent', 'Affairs'] },
@@ -227,6 +277,10 @@
     { group: 'Performance', items: [
       { id: 'attendance', title: 'Attendance', icon: '✓', roles: ['Admin', 'Teacher'] },
       { id: 'grades', title: 'Exams & Grades', icon: '★', roles: ['Admin', 'Teacher'] },
+      { id: 'results', title: 'Results', icon: '🎓', roles: ['Admin', 'Teacher', 'Student', 'Parent'] },
+    ] },
+    { group: 'Finance', items: [
+      { id: 'fees', title: 'Fees & Payments', icon: '💰', roles: ['Admin', 'Accountant', 'Student', 'Parent'] },
     ] },
   ];
   var PAGE_TITLES = {};
@@ -243,7 +297,8 @@
       html += '<div class="nav-group">' + esc(g.group) + '</div>';
       items.forEach(function (it) {
         html += '<button class="nav-item' + ((state.page === it.id || (state.page === 'users-new' && it.id === 'users')) ? ' active' : '') + '" data-page="' + it.id + '">' +
-          '<span class="ico">' + it.icon + '</span>' + esc(it.title) + '</button>';
+          '<span class="ico">' + it.icon + '</span>' + esc(it.title) +
+          (it.id === 'notifications' && state.unreadNotifs > 0 ? '<span class="nav-badge">' + state.unreadNotifs + '</span>' : '') + '</button>';
       });
     });
     $('#sidebar-nav').innerHTML = html;
@@ -378,6 +433,7 @@
     $('#user-name').textContent = user.fullName;
     $('#user-role').textContent = user.role + ' · ' + user.email;
     await loadAffairsFlags();
+    refreshNotifBadge();
     // Land on the deep link from the address bar when there is one
     // (#/users/new); otherwise the dashboard. A denied deep link shows
     // Access Denied instead of silently landing on the dashboard.
@@ -401,7 +457,8 @@
   }
   function logout() {
     api.logout();
-    state.user = null; state.cache = {}; state.affairsPerms = null; state.pendingUserRole = null;
+    state.user = null; state.cache = {}; state.affairsPerms = null; state.pendingUserRole = null; state.unreadNotifs = 0;
+    var bell = $('#notif-bell'); if (bell) bell.classList.add('hidden');
     showLogin();
   }
 
@@ -565,11 +622,28 @@
             sRecs.slice(0, 10).map(function (a) { return '<tr><td>' + esc(a.date) + '</td><td>' + attBadge(a.status) + '</td></tr>'; }).join('') + '</tbody></table></div>' +
             (sRecs.length > 10 ? '<p class="muted small">Showing the latest 10 of ' + sRecs.length + ' records.</p>' : '')
             : '<p class="muted">No attendance records yet.</p>') + '</div>';
+        // --- My results (calculated percentages + letter grade) and my fees
+        var myResult = null, myFees = [];
+        try { myResult = await api.reportResults(state.user.linkedId); } catch (e) { myResult = null; }
+        try { myFees = await api.listFees(null, { quiet403: true }); } catch (e) { myFees = []; }
+        contentEl.innerHTML += '<div class="grid-2"><div class="card"><h2>My results</h2>' + resultsHtml(myResult) +
+          '<div style="margin-top:12px"><button class="btn secondary" onclick="window.__go(\'results\')">Open Results</button></div></div>' +
+          '<div class="card"><h2>My fees</h2>' +
+          (myFees.length ? myFees.map(function (f) {
+            return '<div class="list-row"><span><b>' + esc(f.title) + '</b><br><span class="muted small">Due ' + esc(f.dueDate) + ' · Paid ' + money(f.paidAmount) + ' of ' + money(f.amount) + '</span></span><span>' + feeStatusBadge(f.status) + '<br><span class="muted small">Remaining ' + money(f.remaining) + '</span></span></div>';
+          }).join('') : '<p class="muted">No fees recorded for you yet.</p>') +
+          '<div style="margin-top:12px"><button class="btn secondary" onclick="window.__go(\'fees\')">Open Fees &amp; Payments</button></div></div></div>';
       } else if (role === 'Parent') {
         var p = await api.dashboard('parent');
         var parentRec = byId(state.cache.parents, state.user.linkedId);
         var allAttP = [];
         try { allAttP = await api.listAttendance(null, { quiet403: true }); } catch (e) { allAttP = []; }
+        var myNotifs = [], childFees = [], childResults = {};
+        try { myNotifs = await api.listNotifications({ quiet403: true }); } catch (e) { myNotifs = []; }
+        try { childFees = await api.listFees(null, { quiet403: true }); } catch (e) { childFees = []; }
+        for (var ci = 0; ci < p.children.length; ci++) {
+          try { childResults[p.children[ci].student.id] = await api.reportResults(p.children[ci].student.id); } catch (e) { childResults[p.children[ci].student.id] = null; }
+        }
         contentEl.innerHTML = '<div class="card"><h2>My profile</h2>' +
           '<p><b>' + esc(state.user.fullName) + '</b></p>' +
           '<p class="muted">' + esc(state.user.email) + (parentRec && parentRec.phoneNumber ? ' · ' + esc(parentRec.phoneNumber) : '') + '</p>' +
@@ -589,10 +663,37 @@
                 chRecs.slice(0, 5).map(function (a) { return '<tr><td>' + esc(a.date) + '</td><td>' + attBadge(a.status) + '</td></tr>'; }).join('') + '</tbody></table></div>' +
                 (chRecs.length > 5 ? '<p class="muted small">Showing the latest 5 of ' + chRecs.length + ' records.</p>' : '')
                 : '<p class="muted">No attendance records yet.</p>') +
+              '<h3 style="margin-top:14px">Results</h3>' + resultsHtml(childResults[ch.student.id]) +
+              '<h3 style="margin-top:14px">Fees</h3>' +
+              (childFees.filter(function (f) { return f.studentId === ch.student.id; }).length
+                ? childFees.filter(function (f) { return f.studentId === ch.student.id; }).map(function (f) {
+                    return '<div class="list-row"><span><b>' + esc(f.title) + '</b><br><span class="muted small">Due ' + esc(f.dueDate) + ' · Paid ' + money(f.paidAmount) + ' of ' + money(f.amount) + '</span></span><span>' + feeStatusBadge(f.status) + '<br><span class="muted small">Remaining ' + money(f.remaining) + '</span></span></div>';
+                  }).join('')
+                : '<p class="muted">No fees recorded yet.</p>') +
               '<h3 style="margin-top:14px">Timetable</h3>' + timetableHtml(ch.timetable) +
               '</div>';
           }).join('') : '<p class="muted">No children linked to your account.</p>') +
-          '<div class="card"><h2>Notifications</h2>' + announcementsHtml(state.cache.announcements) + '</div>';
+          '<div class="card"><h2>Notifications</h2>' + notificationsHtml(myNotifs.slice(0, 5), false) +
+          '<div style="margin-top:10px"><button class="btn secondary" onclick="window.__go(\'notifications\')">Open notifications</button></div>' +
+          '<h3 style="margin-top:16px">Announcements</h3>' + announcementsHtml(state.cache.announcements) + '</div>';
+      } else if (role === 'Accountant') {
+        var acc = await api.dashboard('accountant');
+        contentEl.innerHTML =
+          '<div class="stat-grid">' +
+          statCard('Total Fees Due', money(acc.totalDue), acc.feesCount + ' active fees') +
+          statCard('Collected', money(acc.totalCollected), acc.paidCount + ' fully paid') +
+          statCard('Outstanding', money(acc.outstanding), acc.partialCount + ' partial · ' + acc.unpaidCount + ' unpaid') +
+          statCard('Overdue Fees', acc.overdueCount, money(acc.overdueAmount) + ' overdue') +
+          '</div>' +
+          '<div class="grid-2"><div class="card"><h2>Recent payments</h2>' +
+          (acc.recentPayments && acc.recentPayments.length ? acc.recentPayments.map(function (p) {
+            return '<div class="list-row"><span><b>' + esc(p.studentName) + '</b> · ' + esc(p.feeTitle) + '<br><span class="muted small">' + esc(p.paymentDate) + ' · ' + esc(p.method) + (p.reference ? ' · ' + esc(p.reference) : '') + '</span></span><b>' + money(p.amount) + '</b></div>';
+          }).join('') : '<p class="muted">No payments recorded yet.</p>') +
+          '</div><div class="card"><h2>Quick actions</h2>' +
+          '<div style="display:flex;gap:10px;flex-wrap:wrap">' +
+          '<button class="btn" onclick="window.__go(\'fees\')">Fees &amp; Payments</button>' +
+          '<button class="btn secondary" onclick="window.__go(\'reports\')">Reports</button>' +
+          '</div><p class="muted" style="margin-top:12px">Record payments, chase overdue balances and export fee reports from here. Student and grade records are read-only for the Accountant role.</p></div></div>';
       } else if (role === 'Affairs') {
         var f = await api.dashboard('affairs');
         // Recent account creations: prefer the dashboard payload, fall back to
@@ -1414,7 +1515,7 @@
           openModal('New announcement',
             field('Title', 'title', '', 'text', true) +
             '<div class="field"><label>Message</label><textarea name="body" rows="4" required></textarea></div>' +
-            selectField('Audience', 'targetRole', ['All', 'Admin', 'Teacher', 'Student', 'Parent'].map(function (r) { return { value: r, label: r }; }), 'All', true),
+            selectField('Audience', 'targetRole', ['All', 'Admin', 'Teacher', 'Student', 'Parent', 'Affairs', 'Accountant'].map(function (r) { return { value: r, label: r }; }), 'All', true),
             async function (data) {
               try { await api.createAnnouncements(data); closeModal(); toast('Published.', 'success'); renderAnnouncements(); }
               catch (e) { toast(e.message, 'error'); }
@@ -1431,22 +1532,248 @@
     } catch (e) { showError(e.message); }
   }
 
+  // ---------------------------------------------------------------- page: fees & payments
+  var feeFilter = { q: '', status: '', classId: '' };
+  async function renderFees() {
+    contentEl.innerHTML = loadingHtml();
+    try {
+      await loadAll();
+      var c = state.cache;
+      var canManage = state.user.role === 'Admin' || state.user.role === 'Accountant';
+      var fees = await api.listFees();
+      var totalDue = fees.filter(function (f) { return f.isActive !== false; }).reduce(function (s, f) { return s + Number(f.amount); }, 0);
+      var collected = fees.filter(function (f) { return f.isActive !== false; }).reduce(function (s, f) { return s + Number(f.paidAmount); }, 0);
+      var overdue = fees.filter(function (f) { return f.status === 'Overdue' && f.isActive !== false; });
+      var shown = fees.filter(function (f) {
+        if (feeFilter.status && f.status !== feeFilter.status) return false;
+        if (feeFilter.classId && f.classId !== Number(feeFilter.classId)) return false;
+        if (feeFilter.q && !(f.studentName + ' ' + f.title + ' ' + f.className).toLowerCase().includes(feeFilter.q.toLowerCase())) return false;
+        return true;
+      });
+      contentEl.innerHTML =
+        '<div class="stat-grid">' +
+        statCard('Total Due', money(totalDue), fees.length + ' fees') +
+        statCard('Collected', money(collected), fees.filter(function (f) { return f.status === 'Paid'; }).length + ' fully paid') +
+        statCard('Outstanding', money(totalDue - collected), 'Still to collect') +
+        statCard('Overdue', overdue.length, money(overdue.reduce(function (s, f) { return s + f.remaining; }, 0)) + ' overdue') +
+        '</div>' +
+        '<div class="card"><div class="toolbar">' +
+        searchBox('fee-q', 'Search student or fee…') +
+        '<select id="fee-status" style="max-width:170px"><option value="">All statuses</option>' +
+        ['Paid', 'Partial', 'Unpaid', 'Overdue'].map(function (s) { return '<option value="' + s + '"' + (feeFilter.status === s ? ' selected' : '') + '>' + s + '</option>'; }).join('') + '</select>' +
+        '<select id="fee-class" style="max-width:170px"><option value="">All classes</option>' +
+        c.classes.map(function (cl) { return '<option value="' + cl.id + '"' + (String(feeFilter.classId) === String(cl.id) ? ' selected' : '') + '>Class ' + esc(cl.name) + '</option>'; }).join('') + '</select>' +
+        '<span class="spacer"></span>' +
+        (canManage ? '<button class="btn" id="add-fee">+ New fee</button>' : '') +
+        '</div>' +
+        (shown.length ? '<div class="table-wrap"><table><thead><tr><th>Student</th><th>Fee</th><th>Amount</th><th>Paid</th><th>Remaining</th><th>Due date</th><th>Status</th><th></th></tr></thead><tbody>' +
+          shown.map(function (f) {
+            return '<tr><td><b>' + esc(f.studentName) + '</b><br><span class="muted small">Class ' + esc(f.className) + '</span></td>' +
+              '<td>' + esc(f.title) + (f.isActive === false ? ' ' + badge('Inactive', 'gray') : '') + (f.notes ? '<br><span class="muted small">' + esc(f.notes) + '</span>' : '') + '</td>' +
+              '<td>' + money(f.amount) + '</td><td>' + money(f.paidAmount) + '</td><td><b>' + money(f.remaining) + '</b></td>' +
+              '<td>' + esc(f.dueDate) + '</td><td>' + feeStatusBadge(f.status) + '</td>' +
+              '<td style="white-space:nowrap"><button class="btn small secondary" data-payments="' + f.id + '">Payments</button> ' +
+              (canManage && f.remaining > 0 && f.isActive !== false ? '<button class="btn small" data-pay="' + f.id + '">Record payment</button> ' : '') +
+              (canManage ? '<button class="btn small secondary" data-edit-fee="' + f.id + '">Edit</button> <button class="btn small danger" data-del-fee="' + f.id + '">Delete</button>' : '') +
+              '</td></tr>';
+          }).join('') + '</tbody></table></div>'
+          : '<p class="muted">No fees match. ' + (canManage ? 'Create the first fee with “New fee”.' : 'Fees for your family will appear here.') + '</p>') +
+        '<p class="muted small" style="margin-top:10px">Status is calculated from payments: Paid, Partial, Unpaid, or Overdue when the due date passed with a balance left. A payment can never exceed the remaining balance — the server checks this too.</p></div>';
+      var qInput = $('#fee-q');
+      qInput.value = feeFilter.q;
+      qInput.addEventListener('input', function () { feeFilter.q = qInput.value; renderFees(); var el = $('#fee-q'); el.focus(); el.setSelectionRange(el.value.length, el.value.length); });
+      $('#fee-status').onchange = function (e) { feeFilter.status = e.target.value; renderFees(); };
+      $('#fee-class').onchange = function (e) { feeFilter.classId = e.target.value; renderFees(); };
+      function feeForm(fee) {
+        openModal(fee ? 'Edit fee' : 'New fee',
+          selectField('Student', 'studentId', c.students.filter(function (s) { return s.isActive; }).map(function (s) { return { value: s.id, label: s.fullName }; }), fee ? fee.studentId : null, true) +
+          selectField('Academic year', 'academicYearId', c.years.map(function (y) { return { value: y.id, label: y.name + ' (' + y.status + ')' }; }), fee ? fee.academicYearId : (c.activeYear ? c.activeYear.id : null), true) +
+          field('Title', 'title', fee ? fee.title : 'Tuition 2025-2026', 'text', true) +
+          field('Amount (EGP)', 'amount', fee ? fee.amount : '', 'number', true, 'min="1" step="any"') +
+          field('Due date', 'dueDate', fee ? fee.dueDate : todayISO(), 'date', true) +
+          field('Notes', 'notes', fee ? fee.notes : '') +
+          (fee ? checkboxField('Active', 'isActive', fee.isActive !== false) : ''),
+          async function (data) {
+            var body = { studentId: Number(data.studentId), academicYearId: Number(data.academicYearId), title: data.title, amount: Number(data.amount), dueDate: data.dueDate, notes: data.notes };
+            if (!(body.amount > 0)) { toast('Fee amount must be greater than zero.', 'error'); return; }
+            try {
+              if (fee) { body.isActive = boolVal(data, 'isActive', true); await api.updateFees(fee.id, body); toast('Fee updated.', 'success'); }
+              else { await api.createFees(body); toast('Fee created.', 'success'); }
+              closeModal(); renderFees();
+            } catch (e) { toast(e.message, 'error'); }
+          });
+      }
+      if (canManage) {
+        $('#add-fee').onclick = function () { feeForm(null); };
+        contentEl.querySelectorAll('[data-edit-fee]').forEach(function (b) {
+          b.onclick = function () { feeForm(byId(fees, b.dataset.editFee)); };
+        });
+        contentEl.querySelectorAll('[data-del-fee]').forEach(function (b) {
+          b.onclick = async function () {
+            if (!confirmDlg('Delete this fee? Fees with payments cannot be deleted — deactivate them instead.')) return;
+            try { await api.deleteFees(b.dataset.delFee); toast('Fee deleted.', 'success'); renderFees(); }
+            catch (e) { toast(e.message, 'error'); }
+          };
+        });
+        contentEl.querySelectorAll('[data-pay]').forEach(function (b) {
+          b.onclick = function () {
+            var fee = byId(fees, b.dataset.pay);
+            openModal('Record payment — ' + fee.studentName,
+              '<p class="muted" style="margin-bottom:12px">' + esc(fee.title) + ' · Remaining balance: <b>' + money(fee.remaining) + '</b>. The payment cannot be more than the remaining balance.</p>' +
+              field('Amount (EGP)', 'amount', fee.remaining, 'number', true, 'min="1" max="' + fee.remaining + '" step="any"') +
+              field('Payment date', 'paymentDate', todayISO(), 'date', true) +
+              selectField('Method', 'method', ['Cash', 'Card', 'Transfer'].map(function (m) { return { value: m, label: m }; }), 'Cash', true) +
+              field('Reference (receipt no.)', 'reference', '') +
+              field('Notes', 'notes', ''),
+              async function (data) {
+                var amount = Number(data.amount);
+                if (!(amount > 0)) { toast('Payment amount must be greater than zero.', 'error'); return; }
+                if (amount > fee.remaining) { toast('Payment exceeds the remaining balance of ' + fee.remaining + ' EGP.', 'error'); return; }
+                try {
+                  var saved = await api.createPayments({ feeId: fee.id, amount: amount, paymentDate: data.paymentDate, method: data.method, reference: data.reference, notes: data.notes });
+                  closeModal();
+                  toast('Payment recorded. Remaining: ' + saved.feeRemaining + ' EGP (' + saved.feeStatus + ').', 'success');
+                  renderFees();
+                } catch (e) { toast(e.message, 'error'); }
+              }, 'Record payment');
+          };
+        });
+      }
+      contentEl.querySelectorAll('[data-payments]').forEach(function (b) {
+        b.onclick = async function () {
+          var fee = byId(fees, b.dataset.payments);
+          try {
+            var pays = await api.listPayments({ feeId: fee.id });
+            openModal('Payments — ' + fee.studentName + ' (' + fee.title + ')',
+              (pays.length ? '<div class="table-wrap"><table><thead><tr><th>Date</th><th>Amount</th><th>Method</th><th>Reference</th></tr></thead><tbody>' +
+                pays.map(function (p) { return '<tr><td>' + esc(p.paymentDate) + '</td><td><b>' + money(p.amount) + '</b></td><td>' + esc(p.method) + '</td><td>' + esc(p.reference || '—') + '</td></tr>'; }).join('') +
+                '</tbody></table></div>' : '<p class="muted">No payments recorded for this fee yet.</p>') +
+              '<p style="margin-top:12px">Paid <b>' + money(fee.paidAmount) + '</b> of ' + money(fee.amount) + ' · Remaining <b>' + money(fee.remaining) + '</b> ' + feeStatusBadge(fee.status) + '</p>',
+              function () { closeModal(); }, 'Close');
+          } catch (e) { toast(e.message, 'error'); }
+        };
+      });
+    } catch (e) { showError(e.message); }
+  }
+
+  // ---------------------------------------------------------------- page: notifications
+  async function renderNotifications() {
+    contentEl.innerHTML = loadingHtml();
+    try {
+      var list = await api.listNotifications();
+      var unread = list.filter(function (n) { return !n.isRead; }).length;
+      state.unreadNotifs = unread;
+      contentEl.innerHTML =
+        '<div class="card"><div class="toolbar"><h2 style="margin:0">Notifications</h2>' +
+        (unread ? badge(unread + ' unread', 'amber') : badge('All read', 'green')) +
+        '<span class="spacer"></span>' +
+        (unread ? '<button class="btn secondary" id="read-all">Mark all as read</button>' : '') +
+        '</div>' +
+        '<p class="muted small" style="margin-bottom:12px">Absence alerts are sent here automatically when a student is marked Absent, to every linked parent who opted in.</p>' +
+        notificationsHtml(list, true) + '</div>';
+      var readAll = $('#read-all');
+      if (readAll) readAll.onclick = async function () {
+        try { await api.markAllNotificationsRead(); toast('All notifications marked as read.', 'success'); refreshNotifBadge(); renderNotifications(); }
+        catch (e) { toast(e.message, 'error'); }
+      };
+      contentEl.querySelectorAll('[data-read-notif]').forEach(function (b) {
+        b.onclick = async function () {
+          try { await api.markNotificationRead(b.dataset.readNotif); refreshNotifBadge(); renderNotifications(); }
+          catch (e) { toast(e.message, 'error'); }
+        };
+      });
+      refreshNotifBadge();
+    } catch (e) { showError(e.message); }
+  }
+
+  // ---------------------------------------------------------------- page: results
+  var resultsStudentId = null;
+  async function renderResults() {
+    contentEl.innerHTML = loadingHtml();
+    try {
+      await loadAll();
+      var c = state.cache;
+      var role = state.user.role;
+      var options = [];
+      if (role === 'Student') options = c.students.filter(function (s) { return s.id === state.user.linkedId; });
+      else if (role === 'Parent') options = c.students; // cache already scoped to linked children
+      else options = c.students;
+      if (!resultsStudentId || !byId(options, resultsStudentId)) resultsStudentId = options.length ? options[0].id : null;
+      var result = null;
+      if (resultsStudentId) {
+        try { result = await api.reportResults(resultsStudentId); } catch (e) { result = null; }
+      }
+      contentEl.innerHTML =
+        '<div class="card"><div class="toolbar">' +
+        '<label style="margin:0">Student</label>' +
+        '<select id="res-student" style="max-width:280px"' + (role === 'Student' ? ' disabled' : '') + '>' +
+        options.map(function (s) { return '<option value="' + s.id + '"' + (s.id === resultsStudentId ? ' selected' : '') + '>' + esc(s.fullName) + '</option>'; }).join('') +
+        '</select><span class="spacer"></span></div>' +
+        (result ? '<h2>' + esc(result.studentName) + (result.className ? ' <span class="muted small">Class ' + esc(result.className) + '</span>' : '') + '</h2>' + resultsHtml(result)
+          : '<p class="muted">No results available for this student yet.</p>') +
+        '<p class="muted small" style="margin-top:10px">Percentages are calculated by the server from assessment scores (score ÷ max score). Overall is total score ÷ total max score.</p></div>';
+      var sel = $('#res-student');
+      if (sel) sel.onchange = function (e) { resultsStudentId = Number(e.target.value); renderResults(); };
+    } catch (e) { showError(e.message); }
+  }
+
   // ---------------------------------------------------------------- page: reports
   async function renderReports() {
     contentEl.innerHTML = loadingHtml();
     try {
-      var att = await api.reportAttendance();
-      var grd = await api.reportGrades();
-      contentEl.innerHTML =
-        '<div class="card"><h2>Attendance rate per class</h2><div class="table-wrap"><table><thead><tr><th>Class</th><th>Records</th><th>Present</th><th>Absent</th><th>Late</th><th>Excused</th><th>Rate</th></tr></thead><tbody>' +
-        att.map(function (r) {
-          return '<tr><td><b>' + esc(r.className) + '</b></td><td>' + r.totalRecords + '</td><td>' + r.present + '</td><td>' + r.absent + '</td><td>' + r.late + '</td><td>' + r.excused + '</td><td><b>' + (r.attendanceRate === null ? '—' : r.attendanceRate + '%') + '</b></td></tr>';
-        }).join('') + '</tbody></table></div></div>' +
-        '<div class="card"><h2>Average grade per subject</h2><div class="table-wrap"><table><thead><tr><th>Subject</th><th>Grades</th><th>Average score</th><th>Max score</th></tr></thead><tbody>' +
-        grd.map(function (r) {
-          return '<tr><td><b>' + esc(r.subjectName) + '</b></td><td>' + r.gradesCount + '</td><td><b>' + (r.averageScore === null ? '—' : r.averageScore) + '</b></td><td>' + (r.maxScore === null ? '—' : r.maxScore) + '</td></tr>';
-        }).join('') + '</tbody></table></div></div>' +
-        '<p class="muted small">All numbers come from the reports API — nothing here is hardcoded.</p>';
+      var role = state.user.role;
+      var html = '';
+      // Students report (Admin / Teacher / Accountant)
+      var stu = null;
+      try { stu = await api.reportStudents(); } catch (e) { stu = null; }
+      if (stu) {
+        html += '<div class="stat-grid">' +
+          statCard('Active Students', stu.totalActive, stu.totalStudents + ' registered') +
+          statCard('Enrolled', stu.totalEnrolled, 'Placed in a class') +
+          statCard('Classes', stu.perClass.length, 'With enrolments counted') +
+          '</div>' +
+          '<div class="grid-2"><div class="card"><h2>Students per class</h2><div class="table-wrap"><table><thead><tr><th>Class</th><th>Students</th></tr></thead><tbody>' +
+          stu.perClass.map(function (r) { return '<tr><td><b>Class ' + esc(r.className) + '</b></td><td>' + r.students + '</td></tr>'; }).join('') +
+          '</tbody></table></div></div>' +
+          '<div class="card"><h2>Students per stage</h2><div class="table-wrap"><table><thead><tr><th>Stage</th><th>Students</th></tr></thead><tbody>' +
+          stu.perStage.map(function (r) { return '<tr><td><b>' + esc(r.stageName) + '</b></td><td>' + r.students + '</td></tr>'; }).join('') +
+          '</tbody></table></div></div></div>';
+      }
+      // Fees & payments report (Admin / Accountant)
+      if (role === 'Admin' || role === 'Accountant') {
+        var fr = await api.reportFees();
+        html += '<div class="stat-grid">' +
+          statCard('Total Due', money(fr.totalDue), fr.feesCount + ' active fees') +
+          statCard('Collected', money(fr.totalCollected), fr.paidCount + ' fully paid') +
+          statCard('Outstanding', money(fr.outstanding), fr.partialCount + ' partial · ' + fr.unpaidCount + ' unpaid') +
+          statCard('Overdue', fr.overdueCount, money(fr.overdueAmount) + ' overdue') +
+          '</div>' +
+          '<div class="card"><h2>Fees per class</h2><div class="table-wrap"><table><thead><tr><th>Class</th><th>Fees</th><th>Total due</th><th>Collected</th><th>Outstanding</th><th>Overdue</th></tr></thead><tbody>' +
+          fr.perClass.map(function (r) {
+            return '<tr><td><b>Class ' + esc(r.className) + '</b></td><td>' + r.feesCount + '</td><td>' + money(r.totalDue) + '</td><td>' + money(r.totalCollected) + '</td><td><b>' + money(r.outstanding) + '</b></td><td>' + r.overdueCount + '</td></tr>';
+          }).join('') + '</tbody></table></div></div>' +
+          '<div class="card"><h2>Overdue fees (' + fr.overdue.length + ')</h2>' +
+          (fr.overdue.length ? '<div class="table-wrap"><table><thead><tr><th>Student</th><th>Class</th><th>Fee</th><th>Remaining</th><th>Due date</th><th>Status</th></tr></thead><tbody>' +
+            fr.overdue.map(function (f) {
+              return '<tr><td><b>' + esc(f.studentName) + '</b></td><td>' + esc(f.className) + '</td><td>' + esc(f.title) + '</td><td><b>' + money(f.remaining) + '</b></td><td>' + esc(f.dueDate) + '</td><td>' + feeStatusBadge(f.status) + '</td></tr>';
+            }).join('') + '</tbody></table></div>'
+            : '<p class="muted">No overdue fees. Every balance is inside its due date.</p>') + '</div>';
+      }
+      // Attendance + grades reports (Admin / Teacher)
+      if (role === 'Admin' || role === 'Teacher') {
+        var att = await api.reportAttendance();
+        var grd = await api.reportGrades();
+        html += '<div class="card"><h2>Attendance rate per class</h2><div class="table-wrap"><table><thead><tr><th>Class</th><th>Records</th><th>Present</th><th>Absent</th><th>Late</th><th>Excused</th><th>Rate</th></tr></thead><tbody>' +
+          att.map(function (r) {
+            return '<tr><td><b>' + esc(r.className) + '</b></td><td>' + r.totalRecords + '</td><td>' + r.present + '</td><td>' + r.absent + '</td><td>' + r.late + '</td><td>' + r.excused + '</td><td><b>' + (r.attendanceRate === null ? '—' : r.attendanceRate + '%') + '</b></td></tr>';
+          }).join('') + '</tbody></table></div></div>' +
+          '<div class="card"><h2>Average grade per subject</h2><div class="table-wrap"><table><thead><tr><th>Subject</th><th>Grades</th><th>Average score</th><th>Max score</th></tr></thead><tbody>' +
+          grd.map(function (r) {
+            return '<tr><td><b>' + esc(r.subjectName) + '</b></td><td>' + r.gradesCount + '</td><td><b>' + (r.averageScore === null ? '—' : r.averageScore) + '</b></td><td>' + (r.maxScore === null ? '—' : r.maxScore) + '</td></tr>';
+          }).join('') + '</tbody></table></div></div>';
+      }
+      html += '<p class="muted small">All numbers come from the reports API — nothing here is hardcoded.</p>';
+      contentEl.innerHTML = html;
     } catch (e) { showError(e.message); }
   }
 
@@ -1774,7 +2101,15 @@
             '<div class="perm-grid" data-flags><p class="muted small">Loading permissions…</p></div>' +
             '<button class="btn small" data-save="' + u.id + '">Save permissions</button></div>';
         }).join('') : '<p class="muted">No Affairs accounts yet. Create one from User Accounts.</p>') +
-        '<p style="margin-top:12px"><button class="btn secondary" id="new-affairs">+ Create Affairs account</button></p></div>';
+        '<p style="margin-top:12px"><button class="btn secondary" id="new-affairs">+ Create Affairs account</button></p></div>' +
+        '<div class="card"><h2>Backup &amp; restore</h2>' +
+        '<p class="muted">Download a full JSON backup of the school data, or restore a backup file. ' +
+        'In demo mode the backup contains everything saved in this browser and importing replaces it. ' +
+        'In live mode the backup is assembled from the API; importing is demo-only (the live database is restored by the server admin).</p>' +
+        '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:12px">' +
+        '<button class="btn" id="export-backup">⬇ Export backup</button>' +
+        '<label class="btn secondary" style="margin:0;cursor:pointer">⬆ Import backup<input type="file" id="import-backup" accept="application/json,.json" style="display:none"></label>' +
+        '<span class="muted small" id="backup-msg"></span></div></div>';
       $('#school-form').addEventListener('submit', function (e) {
         e.preventDefault();
         var fd = new FormData(e.target);
@@ -1804,6 +2139,59 @@
         };
       });
       $('#new-affairs').onclick = function () { state.pendingUserRole = 'Affairs'; go('users/new'); };
+      // --- backup export / import
+      $('#export-backup').onclick = async function () {
+        try {
+          var payload;
+          if (api.mode === 'demo') {
+            payload = { app: 'school-management-system', version: 1, exportedAt: new Date().toISOString(), mode: 'demo', data: DemoStore.exportData() };
+          } else {
+            var lists = {};
+            var resources = [
+              ['academicYears', api.listAcademicYears], ['stages', api.listStages], ['gradeLevels', api.listGradeLevels],
+              ['subjects', api.listSubjects], ['gradeSubjects', api.listGradeSubjects], ['students', api.listStudents],
+              ['parents', api.listParents], ['studentParents', api.listStudentParents], ['teachers', api.listTeachers],
+              ['classes', api.listClasses], ['enrollments', api.listEnrollments], ['assignments', api.listAssignments],
+              ['attendance', api.listAttendance], ['assessments', api.listAssessments], ['grades', api.listGrades],
+              ['timetable', api.listTimetable], ['announcements', api.listAnnouncements],
+              ['fees', api.listFees], ['payments', api.listPayments], ['notifications', api.listNotifications],
+            ];
+            for (var i = 0; i < resources.length; i++) {
+              try { lists[resources[i][0]] = resources[i][0] === 'notifications' ? await api.listNotifications({ quiet403: true }) : await resources[i][1].call(api, null, { quiet403: true }); }
+              catch (e) { lists[resources[i][0]] = []; }
+            }
+            try { lists.users = await api.listUsers({ quiet403: true }); } catch (e) { lists.users = []; }
+            payload = { app: 'school-management-system', version: 1, exportedAt: new Date().toISOString(), mode: 'live', data: lists };
+          }
+          var blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+          var a = document.createElement('a');
+          a.href = URL.createObjectURL(blob);
+          a.download = 'school-backup-' + todayISO() + '.json';
+          document.body.appendChild(a); a.click(); a.remove();
+          setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
+          toast('Backup downloaded.', 'success');
+        } catch (e) { toast(e.message, 'error'); }
+      };
+      $('#import-backup').addEventListener('change', function (e) {
+        var file = e.target.files && e.target.files[0];
+        if (!file) return;
+        if (api.mode !== 'demo') { toast('Import is available in demo mode only. The live database is restored by the server admin.', 'error'); e.target.value = ''; return; }
+        if (!confirmDlg('Import this backup? It will replace ALL current demo data in this browser.')) { e.target.value = ''; return; }
+        var reader = new FileReader();
+        reader.onload = function () {
+          try {
+            var parsed = JSON.parse(String(reader.result));
+            var res = DemoStore.importData(parsed);
+            toast('Backup restored: ' + res.students + ' students, ' + res.users + ' user accounts.', 'success');
+            state.cache = {};
+            refreshNotifBadge();
+            go('dashboard');
+          } catch (err) { toast(err.message || 'Could not import this backup file.', 'error'); }
+          e.target.value = '';
+        };
+        reader.onerror = function () { toast('Could not read the backup file.', 'error'); e.target.value = ''; };
+        reader.readAsText(file);
+      });
     } catch (e) { showError(e.message); }
   }
 
@@ -1829,6 +2217,9 @@
     'access-denied': renderAccessDenied,
     profile: renderProfile,
     settings: renderSettings,
+    fees: renderFees,
+    notifications: renderNotifications,
+    results: renderResults,
   };
   function renderPage(page, param) {
     var fn = PAGES[page] || renderDashboard;
@@ -1856,6 +2247,8 @@
       doReset($('#reset-token').value.trim(), $('#reset-new').value, $('#reset-confirm').value);
     });
     $('#logout-btn').addEventListener('click', logout);
+    var bellBtn = $('#notif-bell');
+    if (bellBtn) bellBtn.addEventListener('click', function () { go('notifications'); });
     // Deep links and the back button: navigate instead of silently landing
     // on the dashboard. go() syncs the hash with replaceState, which fires
     // no event, so this only runs for genuine hash changes.

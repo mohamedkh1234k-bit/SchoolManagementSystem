@@ -140,3 +140,20 @@ tr:hover td { background: #f8fafc; }
 .perm-user { border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; margin-bottom: 14px; }
 .row-link { color: var(--primary); cursor: pointer; font-weight: 700; background: none; border: none; padding: 0; font-size: inherit; text-align: left; }
 .row-link:hover { text-decoration: underline; }
+
+/* ---------- fees / notifications / results ---------- */
+.notif-bell { position: relative; background: none; border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; font-size: 16px; line-height: 1; }
+.notif-count { position: absolute; top: -7px; right: -7px; background: var(--red); color: #fff; font-size: 11px; font-weight: 700; border-radius: 999px; padding: 1px 6px; }
+.nav-badge { margin-left: auto; background: var(--red); color: #fff; font-size: 11px; font-weight: 700; border-radius: 999px; padding: 1px 7px; }
+.notif-row { border-left: 3px solid var(--border); background: #f8fafc; border-radius: 8px; padding: 12px 14px; margin-bottom: 10px; }
+.notif-row.unread { border-left-color: var(--primary); background: var(--primary-light); }
+.notif-row h4 { font-size: 15px; }
+.notif-row p { font-size: 14px; color: #334155; margin-top: 4px; }
+.notif-row .meta { font-size: 12px; color: var(--muted); margin-top: 6px; }
+.letter-badge { display: inline-block; min-width: 34px; text-align: center; font-size: 17px; font-weight: 800; border-radius: 8px; padding: 3px 10px; }
+.letter-A { background: var(--green-light); color: #166534; }
+.letter-B { background: #dbeafe; color: #1e40af; }
+.letter-C { background: var(--amber-light); color: #92400e; }
+.letter-D { background: #ffedd5; color: #9a3412; }
+.letter-F { background: var(--red-light); color: #991b1b; }
+.money { font-variant-numeric: tabular-nums; white-space: nowrap; }

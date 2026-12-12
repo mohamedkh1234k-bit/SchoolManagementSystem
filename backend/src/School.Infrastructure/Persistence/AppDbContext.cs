@@ -29,6 +29,9 @@ public sealed class AppDbContext : DbContext
     public DbSet<AppUser> Users => Set<AppUser>();
     public DbSet<AffairsPermissions> AffairsPermissions => Set<AffairsPermissions>();
     public DbSet<PasswordResetToken> PasswordResetTokens => Set<PasswordResetToken>();
+    public DbSet<Fee> Fees => Set<Fee>();
+    public DbSet<Payment> Payments => Set<Payment>();
+    public DbSet<Notification> Notifications => Set<Notification>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -231,5 +234,44 @@ public sealed class AppDbContext : DbContext
             b.HasOne(t => t.User).WithMany()
                 .HasForeignKey(t => t.UserId).OnDelete(DeleteBehavior.Restrict);
         });
+        // Fees are financial history: Restrict deletes so a student/year with
+        // fees cannot disappear. One tuition-style fee per student+year+title.
+        modelBuilder.Entity<Fee>(b =>
+        {
+            b.Property(f => f.Title).IsRequired().HasMaxLength(200);
+            b.Property(f => f.Amount).HasPrecision(12, 2);
+            b.Property(f => f.Notes).HasMaxLength(500);
+            b.HasIndex(f => new { f.StudentId, f.AcademicYearId, f.Title }).IsUnique();
+            b.HasIndex(f => new { f.AcademicYearId, f.DueDate });
+            b.HasOne(f => f.Student).WithMany(s => s.Fees)
+                .HasForeignKey(f => f.StudentId).OnDelete(DeleteBehavior.Restrict);
+            b.HasOne(f => f.AcademicYear).WithMany(y => y.Fees)
+                .HasForeignKey(f => f.AcademicYearId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        // Payments are append-only history against a fee.
+        modelBuilder.Entity<Payment>(b =>
+        {
+            b.Property(p => p.Amount).HasPrecision(12, 2);
+            b.Property(p => p.Reference).HasMaxLength(100);
+            b.Property(p => p.Notes).HasMaxLength(500);
+            b.HasIndex(p => new { p.FeeId, p.PaymentDate });
+            b.HasOne(p => p.Fee).WithMany(f => f.Payments)
+                .HasForeignKey(p => p.FeeId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        // Notifications are read most-recent-first per parent/student.
+        modelBuilder.Entity<Notification>(b =>
+        {
+            b.Property(n => n.Title).IsRequired().HasMaxLength(200);
+            b.Property(n => n.Body).IsRequired().HasMaxLength(1000);
+            b.HasIndex(n => new { n.ParentId, n.IsRead, n.CreatedAt });
+            b.HasIndex(n => new { n.StudentId, n.CreatedAt });
+            b.HasOne(n => n.Parent).WithMany(p => p.Notifications)
+                .HasForeignKey(n => n.ParentId).OnDelete(DeleteBehavior.Restrict);
+            b.HasOne(n => n.Student).WithMany(s => s.Notifications)
+                .HasForeignKey(n => n.StudentId).OnDelete(DeleteBehavior.Restrict);
+        });
+
     }
 }

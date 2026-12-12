@@ -38,4 +38,5 @@ public sealed class CurrentUserService : ICurrentUserService
     public bool IsStudent => Role == UserRole.Student;
     public bool IsParent => Role == UserRole.Parent;
     public bool IsAffairs => Role == UserRole.Affairs;
+    public bool IsAccountant => Role == UserRole.Accountant;
 }

@@ -167,10 +167,35 @@ public interface IAuthService
     Task<Result<AffairsPermissionsDto>> UpdateAffairsPermissionsAsync(int userId, AffairsPermissionsUpdateDto dto, CancellationToken ct = default);
 }
 
+public interface IFeeService
+{
+    Task<Result<List<FeeResponse>>> GetAllAsync(int? studentId = null, int? academicYearId = null, CancellationToken ct = default);
+    Task<Result<FeeResponse>> GetByIdAsync(int id, CancellationToken ct = default);
+    Task<Result<FeeResponse>> CreateAsync(FeeCreateDto dto, CancellationToken ct = default);
+    Task<Result<FeeResponse>> UpdateAsync(int id, FeeUpdateDto dto, CancellationToken ct = default);
+    Task<Result> DeleteAsync(int id, CancellationToken ct = default);
+}
+
+public interface IPaymentService
+{
+    Task<Result<List<PaymentResponse>>> GetAllAsync(int? feeId = null, int? studentId = null, CancellationToken ct = default);
+    Task<Result<PaymentResponse>> CreateAsync(PaymentCreateDto dto, CancellationToken ct = default);
+}
+
+public interface INotificationService
+{
+    Task<Result<List<NotificationResponse>>> GetAllAsync(bool unreadOnly = false, CancellationToken ct = default);
+    Task<Result<NotificationResponse>> MarkReadAsync(int id, CancellationToken ct = default);
+    Task<Result> MarkAllReadAsync(CancellationToken ct = default);
+}
+
 public interface IReportService
 {
     Task<Result<List<AttendanceReportRowDto>>> GetAttendanceReportAsync(CancellationToken ct = default);
     Task<Result<List<GradesReportRowDto>>> GetGradesReportAsync(CancellationToken ct = default);
+    Task<Result<StudentsReportDto>> GetStudentsReportAsync(CancellationToken ct = default);
+    Task<Result<FeesReportDto>> GetFeesReportAsync(CancellationToken ct = default);
+    Task<Result<StudentResultsDto>> GetResultsAsync(int studentId, CancellationToken ct = default);
 }
 
 public interface IDashboardService
@@ -180,4 +205,5 @@ public interface IDashboardService
     Task<Result<StudentDashboardDto>> GetStudentDashboardAsync(CancellationToken ct = default);
     Task<Result<ParentDashboardDto>> GetParentDashboardAsync(CancellationToken ct = default);
     Task<Result<AffairsDashboardDto>> GetAffairsDashboardAsync(CancellationToken ct = default);
+    Task<Result<AccountantDashboardDto>> GetAccountantDashboardAsync(CancellationToken ct = default);
 }

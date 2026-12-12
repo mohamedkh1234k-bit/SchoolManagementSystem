@@ -156,7 +156,8 @@
   // --- resource shortcuts (same names as the API)
   const R = ['academic-years', 'stages', 'grade-levels', 'subjects', 'grade-subjects',
     'students', 'parents', 'student-parents', 'teachers', 'classes', 'enrollments',
-    'assignments', 'attendance', 'assessments', 'grades', 'timetable', 'announcements'];
+    'assignments', 'attendance', 'assessments', 'grades', 'timetable', 'announcements',
+    'fees', 'payments'];
   R.forEach(function (r) {
     const camel = r.replace(/-([a-z])/g, function (_, c) { return c.toUpperCase(); });
     ApiClient.prototype['list' + camel[0].toUpperCase() + camel.slice(1)] = function (q, opts) { return this.list(r, q, opts); };
@@ -174,6 +175,14 @@
   ApiClient.prototype.dashboard = function (kind) { return this.request('GET', 'dashboards/' + kind); };
   ApiClient.prototype.reportAttendance = function () { return this.request('GET', 'reports/attendance'); };
   ApiClient.prototype.reportGrades = function () { return this.request('GET', 'reports/grades'); };
+  ApiClient.prototype.reportFees = function () { return this.request('GET', 'reports/fees'); };
+  ApiClient.prototype.reportStudents = function () { return this.request('GET', 'reports/students'); };
+  ApiClient.prototype.reportResults = function (studentId) { return this.request('GET', 'reports/results?studentId=' + encodeURIComponent(studentId)); };
+
+  // --- notifications inbox (Parent/Student own; Admin all)
+  ApiClient.prototype.listNotifications = function (opts) { return this.request('GET', 'notifications', undefined, opts); };
+  ApiClient.prototype.markNotificationRead = function (id) { return this.request('PUT', 'notifications/' + id + '/read', {}); };
+  ApiClient.prototype.markAllNotificationsRead = function () { return this.request('POST', 'notifications/read-all', {}); };
 
   // --- user accounts & access (spec contract; no public self-registration —
   // register is an operator-only action, Admin or Affairs within its flags)

@@ -45,6 +45,38 @@
         attendance.push({ id: aid++, studentEnrollmentId: e.id, date: d, status, notes: '', recordedByTeacherId: 1 });
       }
     }
+    // Fees & payments (requirements: recording school fees and payments,
+    // unpaid-fee tracking). Grade 1 tuition 12000 EGP, Grade 2 tuition
+    // 13000 EGP. Due dates are relative to today so the seed always shows a
+    // mix of Paid / Partial / Unpaid / Overdue whenever the demo is opened.
+    const feePlan = [
+      // [paidAmount, dueInDays]
+      [12000, 30], [6000, 15], [0, 45], [4000, -10], [0, -20], [12000, -5],
+      [3000, 20], [0, 60], [9000, -3], [13000, 30], [6500, 10], [0, -15],
+    ];
+    const fees = [];
+    const payments = [];
+    let payId = 1;
+    enrollments.forEach((e, i) => {
+      const amount = e.classId === 3 ? 13000 : 12000;
+      const plan = feePlan[i];
+      fees.push({
+        id: i + 1, studentId: e.studentId, academicYearId: 1,
+        title: 'Tuition 2025-2026', amount,
+        dueDate: iso(addDays(new Date(), plan[1])),
+        notes: '', isActive: true,
+      });
+      if (plan[0] > 0) {
+        // Split larger payments into two instalments for a realistic history.
+        const first = plan[0] >= 6000 ? Math.round(plan[0] / 2) : plan[0];
+        payments.push({ id: payId++, feeId: i + 1, amount: first, paymentDate: iso(addDays(new Date(), -40)), method: 'Cash', reference: 'RCPT-' + (1000 + payId), notes: 'First instalment' });
+        if (plan[0] - first > 0) payments.push({ id: payId++, feeId: i + 1, amount: plan[0] - first, paymentDate: iso(addDays(new Date(), -12)), method: i % 2 ? 'Card' : 'Transfer', reference: 'RCPT-' + (1000 + payId), notes: '' });
+      }
+    });
+    const notifications = [
+      { id: 1, parentId: 1, studentId: 2, type: 'Fee', title: 'Fee payment reminder', body: 'Laila Ahmed has an outstanding tuition balance. Please contact the school office to complete the payment.', isRead: false, createdAt: iso(addDays(new Date(), -2)) },
+      { id: 2, parentId: null, studentId: 1, type: 'Grade', title: 'New grade published', body: 'Your Math Quiz 1 grade is now available. Open your dashboard to see your results.', isRead: false, createdAt: iso(addDays(new Date(), -1)) },
+    ];
     return {
       users: [
         { id: 1, email: 'admin@school.local', password: 'Admin123!', role: 'Admin', fullName: 'School Admin', linkedId: null, isActive: true, createdAt: '2025-08-20' },
@@ -55,6 +87,7 @@
         { id: 6, email: 'parent1@school.local', password: 'Parent123!', role: 'Parent', fullName: 'Mohamed Ali', linkedId: 1, isActive: true, createdAt: '2025-08-20' },
         { id: 7, email: 'parent2@school.local', password: 'Parent123!', role: 'Parent', fullName: 'Hala Mostafa', linkedId: 2, isActive: true, createdAt: '2025-08-20' },
         { id: 8, email: 'affairs@school.local', password: 'Affairs123!', role: 'Affairs', fullName: 'Student Affairs', linkedId: null, isActive: true, createdAt: '2025-08-20' },
+        { id: 9, email: 'accountant@school.local', password: 'Account123!', role: 'Accountant', fullName: 'School Accountant', linkedId: null, isActive: true, createdAt: '2025-08-20' },
       ],
       // Affairs permission flags, keyed by user id (defaults = contract defaults).
       affairsPermissions: { 8: Object.assign({}, DEFAULT_AFFAIRS_FLAGS) },
@@ -168,6 +201,9 @@
         { id: 2, title: 'Parent-Teacher Meeting', body: 'The first parent-teacher meeting is on Thursday at 4:00 PM in the main hall.', targetRole: 'Parent', createdAt: '2025-09-05' },
         { id: 3, title: 'Science Fair', body: 'Students of Grade 1 and 2 can register for the science fair before the end of this month.', targetRole: 'All', createdAt: '2025-09-08' },
       ],
+      fees,
+      payments,
+      notifications,
     };
   }
 
@@ -197,6 +233,9 @@
   function stripContact(rec) { const c = Object.assign({}, rec); c.phoneNumber = ''; c.address = ''; return c; }
   // Student ids the signed-in user is allowed to see (null = all).
   function myStudentIds(user) {
+    // Accountant may read basic student info (needed to issue fees) but has
+    // no "own" students for academic scoping.
+    if (user.role === 'Accountant') return null;
     if (user.role === 'Student') return [user.linkedId];
     if (user.role === 'Parent') return store.studentParents.filter((l) => l.parentId === user.linkedId).map((l) => l.studentId);
     if (user.role === 'Teacher') {
@@ -206,6 +245,7 @@
     return null;
   }
   function myClassIds(user) {
+    if (user.role === 'Accountant') return null; // class names needed for fee filters/reports
     if (user.role === 'Teacher') return [...new Set(store.assignments.filter((a) => a.teacherId === user.linkedId && a.isActive).map((a) => a.classId))];
     if (user.role === 'Student') { const e = store.enrollments.find((x) => x.studentId === user.linkedId && x.status === 'Active'); return e ? [e.classId] : []; }
     if (user.role === 'Parent') { const kids = myStudentIds(user); return [...new Set(store.enrollments.filter((x) => kids.includes(x.studentId) && x.status === 'Active').map((x) => x.classId))]; }
@@ -223,6 +263,14 @@
   // from Students/Parents who are not linked).
   function scopeList(resource, items, user) {
     if (user.role === 'Admin') return items;
+    if (user.role === 'Accountant') {
+      // Finance staff: basic student info + class names only (to issue fees
+      // and filter reports). No academic records, no people management.
+      if (resource === 'students') return items.map((s) => stripContact(s));
+      if (resource === 'classes') return items;
+      if (['parents', 'teachers', 'student-parents', 'enrollments', 'assignments', 'attendance', 'grades', 'assessments', 'timetable'].includes(resource)) return [];
+      return items;
+    }
     if (resource === 'students') {
       if (user.role === 'Student' || user.role === 'Parent' || user.role === 'Teacher') { const ids = myStudentIds(user); return items.filter((s) => ids.includes(s.id)); }
       if (user.role === 'Affairs') return items.map((s) => stripContact(s));
@@ -291,6 +339,15 @@
   // gets isActive + createdAt, and the flags/token maps always exist.
   if (!store.affairsPermissions) store.affairsPermissions = {};
   if (!store.passwordResets) store.passwordResets = {};
+  // Migrate stores saved before fees/payments/notifications existed: seed
+  // those collections (the Accountant account is merged in below like every
+  // other missing seed account).
+  if (!Array.isArray(store.fees) || !Array.isArray(store.payments) || !Array.isArray(store.notifications)) {
+    var freshSeed = buildSeed();
+    if (!Array.isArray(store.fees)) store.fees = freshSeed.fees;
+    if (!Array.isArray(store.payments)) store.payments = freshSeed.payments;
+    if (!Array.isArray(store.notifications)) store.notifications = freshSeed.notifications;
+  }
   store.users.forEach(function (u) {
     if (u.isActive === undefined) u.isActive = true;
     if (!u.createdAt) u.createdAt = '2025-08-20';
@@ -333,6 +390,123 @@
     return Math.round((present / recs.length) * 100);
   }
 
+  // ---------------------------------------------------------------- fees, payments, notifications, results
+  function todayStr() { return new Date().toISOString().slice(0, 10); }
+  function feePaidAmount(feeId) {
+    return (store.payments || []).filter((p) => p.feeId === feeId).reduce((s, p) => s + Number(p.amount || 0), 0);
+  }
+  // Derived fee view: paidAmount, remaining and status are always computed
+  // from payments, never stored — so they can never drift out of sync.
+  function enrichFee(fee) {
+    const paidAmount = feePaidAmount(fee.id);
+    const remaining = Math.max(0, Number(fee.amount) - paidAmount);
+    let status;
+    if (remaining <= 0) status = 'Paid';
+    else if (fee.dueDate && fee.dueDate < todayStr()) status = 'Overdue';
+    else if (paidAmount > 0) status = 'Partial';
+    else status = 'Unpaid';
+    const student = find(store.students, fee.studentId);
+    const enr = store.enrollments.find((e) => e.studentId === fee.studentId && e.status === 'Active');
+    const cls = enr ? find(store.classes, enr.classId) : null;
+    return Object.assign({}, fee, {
+      studentName: student ? student.fullName : '—',
+      classId: cls ? cls.id : null,
+      className: cls ? cls.name : '—',
+      paidAmount, remaining, status,
+    });
+  }
+  function enrichPayment(p) {
+    const fee = find(store.fees || [], p.feeId);
+    const student = fee ? find(store.students, fee.studentId) : null;
+    return Object.assign({}, p, {
+      studentId: fee ? fee.studentId : null,
+      studentName: student ? student.fullName : '—',
+      feeTitle: fee ? fee.title : '—',
+    });
+  }
+  function feesSummary(fees) {
+    const active = fees.filter((f) => f.isActive !== false);
+    const totalDue = active.reduce((s, f) => s + Number(f.amount), 0);
+    const totalCollected = active.reduce((s, f) => s + f.paidAmount, 0);
+    const overdue = active.filter((f) => f.status === 'Overdue');
+    return {
+      totalDue, totalCollected,
+      outstanding: totalDue - totalCollected,
+      overdueCount: overdue.length,
+      overdueAmount: overdue.reduce((s, f) => s + f.remaining, 0),
+      feesCount: active.length,
+      paidCount: active.filter((f) => f.status === 'Paid').length,
+      partialCount: active.filter((f) => f.status === 'Partial').length,
+      unpaidCount: active.filter((f) => f.status === 'Unpaid').length,
+    };
+  }
+  // Absence notifications (use case: Send Absence Notifications): every
+  // linked parent who opted in gets one notification per absence day.
+  // De-duplicated so re-saving/updating the same day never spams parents.
+  function notifyAbsence(enrollment, date) {
+    const student = find(store.students, enrollment.studentId);
+    const name = student ? student.fullName : 'Your child';
+    store.studentParents
+      .filter((l) => l.studentId === enrollment.studentId && l.canReceiveNotifications)
+      .forEach((l) => {
+        const body = name + ' was marked Absent on ' + date + '. Please contact the school if this is unexpected.';
+        const exists = (store.notifications || []).some((n) => n.type === 'Absence' && n.parentId === l.parentId && n.studentId === enrollment.studentId && n.body === body);
+        if (!exists) {
+          store.notifications.push({
+            id: nextId(store.notifications), parentId: l.parentId, studentId: enrollment.studentId,
+            type: 'Absence', title: 'Absence notification', body, isRead: false, createdAt: todayStr(),
+          });
+        }
+      });
+  }
+  function letterGrade(pct) {
+    if (pct === null || pct === undefined) return null;
+    if (pct >= 90) return 'A';
+    if (pct >= 80) return 'B';
+    if (pct >= 70) return 'C';
+    if (pct >= 60) return 'D';
+    return 'F';
+  }
+  // Results calculation (grading rules): per-subject average percentage and
+  // a weighted overall percentage (total score / total max), each mapped to
+  // a letter grade A>=90, B>=80, C>=70, D>=60, F<60.
+  function resultsFor(studentId) {
+    const student = find(store.students, studentId);
+    const enrIds = store.enrollments.filter((e) => e.studentId === Number(studentId)).map((e) => e.id);
+    const myGrades = store.grades.filter((g) => enrIds.includes(g.studentEnrollmentId));
+    const bySubject = {};
+    let totalScore = 0, totalMax = 0;
+    myGrades.forEach((g) => {
+      const as = find(store.assessments, g.assessmentId);
+      if (!as || !as.maxScore) return;
+      const gs = find(store.gradeSubjects, as.gradeSubjectId);
+      const subject = gs ? find(store.subjects, gs.subjectId) : null;
+      const key = subject ? subject.id : 0;
+      if (!bySubject[key]) bySubject[key] = { subjectId: key, subjectName: subject ? subject.name : '—', pctSum: 0, assessmentCount: 0, totalScore: 0, totalMaxScore: 0 };
+      bySubject[key].pctSum += (g.score / as.maxScore) * 100;
+      bySubject[key].assessmentCount += 1;
+      bySubject[key].totalScore += g.score;
+      bySubject[key].totalMaxScore += as.maxScore;
+      totalScore += g.score; totalMax += as.maxScore;
+    });
+    const subjects = Object.values(bySubject).map((s) => {
+      const percentage = Math.round((s.pctSum / s.assessmentCount) * 10) / 10;
+      return { subjectId: s.subjectId, subjectName: s.subjectName, percentage, letterGrade: letterGrade(percentage), assessmentCount: s.assessmentCount, totalScore: s.totalScore, totalMaxScore: s.totalMaxScore };
+    }).sort((a, b) => a.subjectName.localeCompare(b.subjectName));
+    const overallPercentage = totalMax ? Math.round((totalScore / totalMax) * 1000) / 10 : null;
+    const enr = store.enrollments.find((e) => e.studentId === Number(studentId) && e.status === 'Active');
+    const cls = enr ? find(store.classes, enr.classId) : null;
+    return {
+      studentId: Number(studentId),
+      studentName: student ? student.fullName : '—',
+      className: cls ? cls.name : null,
+      subjects,
+      overallPercentage,
+      letterGrade: letterGrade(overallPercentage),
+      assessmentCount: myGrades.length,
+    };
+  }
+
   // ---------------------------------------------------------------- request router
   // request(method, path, body, user) -> Promise<data>  (same envelope contract as the API)
   async function request(method, path, body, user) {
@@ -371,9 +545,9 @@
       needAuth();
       const b = body || {};
       if (!b.name || !b.email || !b.role) bad('VALIDATION', 'Name, email and role are required.');
-      if (!['Student', 'Teacher', 'Parent', 'Affairs', 'Admin'].includes(b.role)) bad('VALIDATION', 'Unknown role: ' + b.role);
+      if (!['Student', 'Teacher', 'Parent', 'Affairs', 'Admin', 'Accountant'].includes(b.role)) bad('VALIDATION', 'Unknown role: ' + b.role);
       if (user.role === 'Affairs') {
-        if (b.role === 'Admin' || b.role === 'Affairs') bad('FORBIDDEN', 'Only the Admin can create Admin and Affairs accounts.', 403);
+        if (b.role === 'Admin' || b.role === 'Affairs' || b.role === 'Accountant') bad('FORBIDDEN', 'Only the Admin can create Admin, Affairs and Accountant accounts.', 403);
         const flag = { Student: 'CanCreateStudentAccount', Teacher: 'CanCreateTeacherAccount', Parent: 'CanCreateParentAccount' }[b.role];
         if (!affairsFlagsFor(user.id)[flag]) bad('FORBIDDEN', 'The Admin has not allowed you to create ' + b.role + ' accounts.', 403);
       } else needRole('Admin');
@@ -561,19 +735,70 @@
           }),
         };
       }
+      if (kind === 'accountant') {
+        needRole('Accountant', 'Admin');
+        const summary = feesSummary((store.fees || []).map(enrichFee));
+        return Object.assign({}, summary, {
+          recentPayments: (store.payments || []).slice().sort((a, b) => String(b.paymentDate).localeCompare(String(a.paymentDate)) || b.id - a.id).slice(0, 8).map(enrichPayment),
+        });
+      }
     }
 
     // --- reports
     if (resource === 'reports' && method === 'GET') {
       needAuth();
-      if (seg[1] === 'attendance') {
+      if (parts[1] === 'fees') {
+        needRole('Admin', 'Accountant');
+        const all = (store.fees || []).map(enrichFee);
+        const summary = feesSummary(all);
+        const perClass = store.classes.map((c) => {
+          const cf = all.filter((f) => f.classId === c.id && f.isActive !== false);
+          const s = feesSummary(cf);
+          return { classId: c.id, className: c.name, totalDue: s.totalDue, totalCollected: s.totalCollected, outstanding: s.outstanding, overdueCount: s.overdueCount, feesCount: s.feesCount };
+        });
+        return Object.assign({}, summary, {
+          perClass,
+          overdue: all.filter((f) => f.status === 'Overdue' && f.isActive !== false).sort((a, b) => String(a.dueDate).localeCompare(String(b.dueDate))),
+        });
+      }
+      if (parts[1] === 'students') {
+        needRole('Admin', 'Teacher', 'Accountant');
+        const perClass = store.classes.map((c) => ({
+          classId: c.id, className: c.name, gradeLevelId: c.gradeLevelId,
+          students: store.enrollments.filter((e) => e.classId === c.id && e.status === 'Active').length,
+        }));
+        const perStage = store.stages.map((st) => {
+          const gradeIds = store.gradeLevels.filter((g) => g.stageId === st.id).map((g) => g.id);
+          const classIds = store.classes.filter((c) => gradeIds.includes(c.gradeLevelId)).map((c) => c.id);
+          return { stageId: st.id, stageName: st.name, students: store.enrollments.filter((e) => classIds.includes(e.classId) && e.status === 'Active').length };
+        });
+        return {
+          totalStudents: store.students.length,
+          totalActive: store.students.filter((s) => s.isActive).length,
+          totalEnrolled: store.enrollments.filter((e) => e.status === 'Active').length,
+          perClass, perStage,
+        };
+      }
+      if (parts[1] === 'results') {
+        needRole('Admin', 'Teacher', 'Student', 'Parent');
+        const sid = Number(q.studentId);
+        if (!sid) bad('VALIDATION', 'studentId is required, e.g. /reports/results?studentId=1.');
+        getOr404(store.students, sid, 'Student');
+        if (user.role === 'Student' && sid !== user.linkedId) bad('FORBIDDEN', 'You can only see your own results.', 403);
+        if (user.role === 'Parent' && !myStudentIds(user).includes(sid)) bad('FORBIDDEN', 'You can only see results for your own children.', 403);
+        if (user.role === 'Teacher' && !myStudentIds(user).includes(sid)) bad('FORBIDDEN', 'You can only see results for students in your assigned classes.', 403);
+        return resultsFor(sid);
+      }
+      if (parts[1] === 'attendance') {
+        needRole('Admin', 'Teacher');
         return store.classes.map((c) => {
           const enrIds = store.enrollments.filter((e) => e.classId === c.id).map((e) => e.id);
           const recs = store.attendance.filter((a) => enrIds.includes(a.studentEnrollmentId));
           return { classId: c.id, className: c.name, totalRecords: recs.length, present: recs.filter((r) => r.status === 'Present').length, absent: recs.filter((r) => r.status === 'Absent').length, late: recs.filter((r) => r.status === 'Late').length, excused: recs.filter((r) => r.status === 'Excused').length, attendanceRate: attendancePct(recs) };
         });
       }
-      if (seg[1] === 'grades') {
+      if (parts[1] === 'grades') {
+        needRole('Admin', 'Teacher');
         return store.subjects.map((s) => {
           const gsIds = store.gradeSubjects.filter((gs) => gs.subjectId === s.id).map((gs) => gs.id);
           const asIds = store.assessments.filter((a) => gsIds.includes(a.gradeSubjectId)).map((a) => a.id);
@@ -582,6 +807,120 @@
           const max = asIds.length ? Math.max.apply(null, store.assessments.filter((a) => asIds.includes(a.id)).map((a) => a.maxScore)) : null;
           return { subjectId: s.id, subjectName: s.name, gradesCount: gs.length, averageScore: avg, maxScore: max };
         });
+      }
+    }
+
+    // --- fees & payments (Admin + Accountant manage; Parent/Student read own)
+    if (resource === 'fees') {
+      needAuth();
+      const canManage = user.role === 'Admin' || user.role === 'Accountant';
+      if (method === 'GET') {
+        let items = (store.fees || []).map(enrichFee);
+        if (user.role === 'Parent') { const kids = myStudentIds(user); items = items.filter((f) => kids.includes(f.studentId)); }
+        else if (user.role === 'Student') items = items.filter((f) => f.studentId === user.linkedId);
+        else if (!canManage) bad('FORBIDDEN', 'Your role (' + user.role + ') cannot view school fees.', 403);
+        if (id) {
+          const fee = items.find((f) => f.id === id);
+          if (!fee) bad('NOT_FOUND', 'Fee not found.', 404);
+          return fee;
+        }
+        if (q.studentId) items = items.filter((f) => f.studentId === Number(q.studentId));
+        if (q.status) items = items.filter((f) => f.status === q.status);
+        if (q.classId) items = items.filter((f) => f.classId === Number(q.classId));
+        if (q.academicYearId) items = items.filter((f) => f.academicYearId === Number(q.academicYearId));
+        return items.sort((a, b) => String(a.dueDate).localeCompare(String(b.dueDate)) || a.id - b.id);
+      }
+      if (!canManage) bad('FORBIDDEN', 'Only Admin or Accountant can manage school fees.', 403);
+      const b = body || {};
+      if (method === 'POST') {
+        getOr404(store.students, b.studentId, 'Student');
+        getOr404(store.academicYears, b.academicYearId, 'Academic year');
+        if (!b.title) bad('VALIDATION', 'Fee title is required.');
+        if (b.amount === undefined || Number(b.amount) <= 0) bad('VALIDATION', 'Fee amount must be greater than zero.');
+        if (!b.dueDate) bad('VALIDATION', 'Due date is required.');
+        const fee = { id: nextId(store.fees), studentId: Number(b.studentId), academicYearId: Number(b.academicYearId), title: b.title, amount: Number(b.amount), dueDate: b.dueDate, notes: b.notes || '', isActive: b.isActive !== false };
+        store.fees.push(fee); save();
+        return enrichFee(fee);
+      }
+      if (method === 'PUT' && id) {
+        const fee = getOr404(store.fees, id, 'Fee');
+        if (b.studentId !== undefined) getOr404(store.students, b.studentId, 'Student');
+        if (b.academicYearId !== undefined) getOr404(store.academicYears, b.academicYearId, 'Academic year');
+        if (b.amount !== undefined) {
+          if (Number(b.amount) <= 0) bad('VALIDATION', 'Fee amount must be greater than zero.');
+          const paid = feePaidAmount(fee.id);
+          if (Number(b.amount) < paid) bad('BUSINESS_RULE', 'Fee amount cannot be less than the ' + paid + ' EGP already paid.');
+        }
+        Object.assign(fee, {
+          studentId: b.studentId !== undefined ? Number(b.studentId) : fee.studentId,
+          academicYearId: b.academicYearId !== undefined ? Number(b.academicYearId) : fee.academicYearId,
+          title: b.title !== undefined ? b.title : fee.title,
+          amount: b.amount !== undefined ? Number(b.amount) : fee.amount,
+          dueDate: b.dueDate !== undefined ? b.dueDate : fee.dueDate,
+          notes: b.notes !== undefined ? b.notes : fee.notes,
+          isActive: b.isActive !== undefined ? !!b.isActive : fee.isActive,
+        });
+        save();
+        return enrichFee(fee);
+      }
+      if (method === 'DELETE' && id) {
+        const fee = getOr404(store.fees, id, 'Fee');
+        if ((store.payments || []).some((p) => p.feeId === fee.id)) bad('BUSINESS_RULE', 'This fee has payments recorded. Deactivate it instead of deleting.');
+        store.fees.splice(store.fees.indexOf(fee), 1); save();
+        return { deleted: true, id: fee.id };
+      }
+    }
+    if (resource === 'payments') {
+      needAuth();
+      const canManage = user.role === 'Admin' || user.role === 'Accountant';
+      if (method === 'GET') {
+        let items = (store.payments || []).map(enrichPayment);
+        if (user.role === 'Parent') { const kids = myStudentIds(user); items = items.filter((p) => kids.includes(p.studentId)); }
+        else if (user.role === 'Student') items = items.filter((p) => p.studentId === user.linkedId);
+        else if (!canManage) bad('FORBIDDEN', 'Your role (' + user.role + ') cannot view payments.', 403);
+        if (q.feeId) items = items.filter((p) => p.feeId === Number(q.feeId));
+        if (q.studentId) items = items.filter((p) => p.studentId === Number(q.studentId));
+        return items.sort((a, b) => String(b.paymentDate).localeCompare(String(a.paymentDate)) || b.id - a.id);
+      }
+      if (method === 'POST') {
+        if (!canManage) bad('FORBIDDEN', 'Only Admin or Accountant can record payments.', 403);
+        const b = body || {};
+        const fee = getOr404(store.fees || [], b.feeId, 'Fee');
+        if (fee.isActive === false) bad('BUSINESS_RULE', 'This fee is inactive and cannot accept payments.');
+        if (b.amount === undefined || Number(b.amount) <= 0) bad('VALIDATION', 'Payment amount must be greater than zero.');
+        const remaining = Math.max(0, Number(fee.amount) - feePaidAmount(fee.id));
+        if (Number(b.amount) > remaining) bad('BUSINESS_RULE', 'Payment of ' + b.amount + ' EGP exceeds the remaining balance of ' + remaining + ' EGP for this fee.');
+        if (b.method && !['Cash', 'Card', 'Transfer'].includes(b.method)) bad('VALIDATION', 'Method must be Cash, Card or Transfer.');
+        const payment = { id: nextId(store.payments), feeId: fee.id, amount: Number(b.amount), paymentDate: b.paymentDate || todayStr(), method: b.method || 'Cash', reference: b.reference || '', notes: b.notes || '' };
+        store.payments.push(payment); save();
+        const after = enrichFee(fee);
+        return Object.assign(enrichPayment(payment), { feeRemaining: after.remaining, feeStatus: after.status });
+      }
+    }
+    // --- notifications (Parent/Student own; Admin all)
+    if (resource === 'notifications') {
+      needAuth();
+      const scoped = () => {
+        let items = (store.notifications || []).slice();
+        if (user.role === 'Parent') items = items.filter((n) => n.parentId === user.linkedId);
+        else if (user.role === 'Student') items = items.filter((n) => n.studentId === user.linkedId);
+        else if (user.role !== 'Admin') bad('FORBIDDEN', 'Your role (' + user.role + ') has no notifications inbox.', 403);
+        return items.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)) || b.id - a.id);
+      };
+      if (method === 'GET') return scoped();
+      if (method === 'POST' && seg[1] === 'read-all') {
+        const items = scoped();
+        let updated = 0;
+        items.forEach((n) => { if (!n.isRead) { n.isRead = true; updated++; } });
+        save();
+        return { updated, unreadCount: 0 };
+      }
+      if (method === 'PUT' && sub === 'read' && id) {
+        const n = getOr404(store.notifications || [], id, 'Notification');
+        const mine = user.role === 'Admin' || (user.role === 'Parent' && n.parentId === user.linkedId) || (user.role === 'Student' && n.studentId === user.linkedId);
+        if (!mine) bad('FORBIDDEN', 'This notification does not belong to you.', 403);
+        n.isRead = true; save();
+        return n;
       }
     }
 
@@ -751,7 +1090,9 @@
       if (!['Present', 'Absent', 'Late', 'Excused'].includes(b.status)) bad('VALIDATION', 'Status must be Present, Absent, Late or Excused.');
       if (store.attendance.some((a) => a.studentEnrollmentId === enr.id && a.date === b.date)) bad('BUSINESS_RULE', 'Attendance for this student on ' + b.date + ' was already recorded.');
       const a = { id: nextId(store.attendance), studentEnrollmentId: enr.id, date: b.date, status: b.status, notes: b.notes || '', recordedByTeacherId: user.role === 'Teacher' ? user.linkedId : (b.recordedByTeacherId || null) };
-      store.attendance.push(a); save(); return a;
+      store.attendance.push(a);
+      if (a.status === 'Absent') notifyAbsence(enr, a.date);
+      save(); return a;
     }
     if (resource === 'assessments') {
       if (!b.name || !b.gradeSubjectId || !b.classId || !b.assessmentDate || b.maxScore === undefined) bad('VALIDATION', 'Name, subject, class, date and max score are required.');
@@ -828,8 +1169,13 @@
       if (b.endDate !== undefined) item.endDate = b.endDate;
     } else if (resource === 'attendance') {
       if (b.status && !['Present', 'Absent', 'Late', 'Excused'].includes(b.status)) bad('VALIDATION', 'Status must be Present, Absent, Late or Excused.');
+      const wasAbsent = item.status === 'Absent';
       if (b.status) item.status = b.status;
       if (b.notes !== undefined) item.notes = b.notes;
+      if (item.status === 'Absent' && !wasAbsent) {
+        const enr = find(store.enrollments, item.studentEnrollmentId);
+        if (enr) notifyAbsence(enr, item.date);
+      }
     } else if (resource === 'timetable') {
       const merged = Object.assign({}, item, b);
       const others = store.timetable.filter((x) => x.id !== item.id && x.dayOfWeek === merged.dayOfWeek);
@@ -846,9 +1192,25 @@
   global.DemoStore = {
     request,
     reset: function () { store = buildSeed(); save(); },
+    // Backup / restore (nonfunctional requirement: data backed up regularly
+    // and recoverable). Export is a deep copy of the whole demo store;
+    // import replaces it after a shape check (Settings asks to confirm).
+    exportData: function () { return JSON.parse(JSON.stringify(store)); },
+    importData: function (data) {
+      const incoming = data && data.data && typeof data.data === 'object' ? data.data : data;
+      if (!incoming || !Array.isArray(incoming.students) || !Array.isArray(incoming.users)) {
+        bad('VALIDATION', 'This file is not a valid School Management backup (students/users missing).');
+      }
+      const seed = buildSeed();
+      Object.keys(seed).forEach(function (k) { if (incoming[k] === undefined) incoming[k] = seed[k]; });
+      store = incoming;
+      save();
+      return { ok: true, students: store.students.length, users: store.users.length };
+    },
     demoAccounts: [
       { role: 'Admin', email: 'admin@school.local', password: 'Admin123!' },
       { role: 'Affairs', email: 'affairs@school.local', password: 'Affairs123!' },
+      { role: 'Accountant', email: 'accountant@school.local', password: 'Account123!' },
       { role: 'Teacher', email: 'ahmed@school.local', password: 'Teacher123!' },
       { role: 'Student', email: 'student1@school.local', password: 'Student123!' },
       { role: 'Parent', email: 'parent1@school.local', password: 'Parent123!' },
