@@ -97,6 +97,10 @@
   function money(n) {
     return '<span class="money">' + Number(n || 0).toLocaleString('en-US') + ' EGP</span>';
   }
+  // Plain-text money for contexts that escape their content (statCard sub-line).
+  function moneyText(n) {
+    return Number(n || 0).toLocaleString('en-US') + ' EGP';
+  }
   function feeStatusBadge(s) {
     return { Paid: badge('Paid', 'green'), Partial: badge('Partial', 'amber'), Unpaid: badge('Unpaid', 'gray'), Overdue: badge('Overdue', 'red') }[s] || badge(s, 'gray');
   }
@@ -428,6 +432,10 @@
   }
   async function enterApp(user) {
     state.user = user;
+    // Fresh session: drop the previous role's cached data and rendered page,
+    // otherwise go() sees "already on this page" and keeps the old role's
+    // dashboard and sidebar until the user navigates away and back.
+    state.cache = {}; state.page = null; state.pageParam = null; state.deniedPage = null;
     $('#login-screen').classList.add('hidden');
     $('#app-screen').classList.remove('hidden');
     $('#user-name').textContent = user.fullName;
@@ -683,7 +691,7 @@
           statCard('Total Fees Due', money(acc.totalDue), acc.feesCount + ' active fees') +
           statCard('Collected', money(acc.totalCollected), acc.paidCount + ' fully paid') +
           statCard('Outstanding', money(acc.outstanding), acc.partialCount + ' partial · ' + acc.unpaidCount + ' unpaid') +
-          statCard('Overdue Fees', acc.overdueCount, money(acc.overdueAmount) + ' overdue') +
+          statCard('Overdue Fees', acc.overdueCount, moneyText(acc.overdueAmount) + ' overdue') +
           '</div>' +
           '<div class="grid-2"><div class="card"><h2>Recent payments</h2>' +
           (acc.recentPayments && acc.recentPayments.length ? acc.recentPayments.map(function (p) {
@@ -1555,7 +1563,7 @@
         statCard('Total Due', money(totalDue), fees.length + ' fees') +
         statCard('Collected', money(collected), fees.filter(function (f) { return f.status === 'Paid'; }).length + ' fully paid') +
         statCard('Outstanding', money(totalDue - collected), 'Still to collect') +
-        statCard('Overdue', overdue.length, money(overdue.reduce(function (s, f) { return s + f.remaining; }, 0)) + ' overdue') +
+        statCard('Overdue', overdue.length, moneyText(overdue.reduce(function (s, f) { return s + f.remaining; }, 0)) + ' overdue') +
         '</div>' +
         '<div class="card"><div class="toolbar">' +
         searchBox('fee-q', 'Search student or fee…') +
@@ -1746,7 +1754,7 @@
           statCard('Total Due', money(fr.totalDue), fr.feesCount + ' active fees') +
           statCard('Collected', money(fr.totalCollected), fr.paidCount + ' fully paid') +
           statCard('Outstanding', money(fr.outstanding), fr.partialCount + ' partial · ' + fr.unpaidCount + ' unpaid') +
-          statCard('Overdue', fr.overdueCount, money(fr.overdueAmount) + ' overdue') +
+          statCard('Overdue', fr.overdueCount, moneyText(fr.overdueAmount) + ' overdue') +
           '</div>' +
           '<div class="card"><h2>Fees per class</h2><div class="table-wrap"><table><thead><tr><th>Class</th><th>Fees</th><th>Total due</th><th>Collected</th><th>Outstanding</th><th>Overdue</th></tr></thead><tbody>' +
           fr.perClass.map(function (r) {
